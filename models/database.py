@@ -41,8 +41,25 @@ def init_db(db_path: Path = None) -> None:
     
     # 创建表
     db.create_tables([History, Favorite, FavoriteGroup], safe=True)
-    
+    _ensure_indexes(db)
+
     print(f"Database initialized: {db_path}")
+
+
+_INDEX_STATEMENTS = (
+    "CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_history_source_text ON history(source_text)",
+    "CREATE INDEX IF NOT EXISTS idx_favorite_source_text ON favorite(source_text)",
+)
+
+
+def _ensure_indexes(database) -> None:
+    """为已有/新建数据库幂等补齐常用查询索引。"""
+    for statement in _INDEX_STATEMENTS:
+        try:
+            database.execute_sql(statement)
+        except Exception:
+            pass
 
 
 def close_db() -> None:

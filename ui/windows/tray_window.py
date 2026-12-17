@@ -3,6 +3,11 @@
 import threading
 
 from core.logger import log
+from ui.windows.dpi import (
+    screen_scale_at,
+    work_area_at,
+    clamp_into_area,
+)
 from ui.windows.win32 import user32 as win32_user32, set_tool_window
 
 
@@ -52,61 +57,46 @@ class TrayWindowMixin:
         """
         try:
             import ctypes
-            from ctypes import wintypes
             user32 = win32_user32
             hwnd = self._find_tray_menu_hwnd()
             if not hwnd:
                 log.warning("Tray menu hwnd not found")
                 return False
 
-            # 读取当前尺寸（JS 已自适应）
-            class RECT(ctypes.Structure):
-                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
-                            ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-            rect = RECT()
-            user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            w = rect.right - rect.left
-            h = rect.bottom - rect.top
-            if w <= 0 or h <= 0:
-                w, h = 200, 320
+            # 按目标屏幕 DPI 缩放逻辑尺寸（JS 传入 CSS 像素）
+            scale = screen_scale_at(self, x, y)
+            logical = getattr(self, "_tray_menu_logical_size", None)
+            if logical:
+                w = max(1, int(round(logical[0] * scale)))
+                h = max(1, int(round(logical[1] * scale)))
+            else:
+                class RECT(ctypes.Structure):
+                    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+                rect = RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                w = rect.right - rect.left
+                h = rect.bottom - rect.top
+                if w <= 0 or h <= 0:
+                    w = max(1, int(round(200 * scale)))
+                    h = max(1, int(round(320 * scale)))
 
             # 鼠标所在显示器的工作区（支持多显示器）
-            class POINT(ctypes.Structure):
-                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-            pt = POINT(x, y)
-            MONITOR_DEFAULTTONEAREST = 2
-            monitor = user32.MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-            class MONITORINFO(ctypes.Structure):
-                _fields_ = [("cbSize", wintypes.DWORD),
-                            ("rcMonitor", wintypes.RECT),
-                            ("rcWork", wintypes.RECT),
-                            ("dwFlags", wintypes.DWORD)]
-            mi = MONITORINFO()
-            mi.cbSize = ctypes.sizeof(MONITORINFO)
-            if user32.GetMonitorInfoW(monitor, ctypes.byref(mi)):
-                work = mi.rcWork
-                sw = work.right - work.left
-                sh = work.bottom - work.top
-                wx, wy = work.left, work.top
-            else:
-                sw = user32.GetSystemMetrics(0)
-                sh = user32.GetSystemMetrics(1)
-                wx = wy = 0
+            wx, wy, sw, sh = work_area_at(user32, x, y)
+            gap = int(round(8 * scale))
+            edge = int(round(4 * scale))
 
             # 计算菜单位置：以鼠标位置为基准，菜单显示在鼠标上方（原生托盘菜单行为）
             # 关键：绝不覆盖鼠标位置（托盘图标就在鼠标处）
-            mx, my = x, y - h - 8   # 菜单底部离鼠标 8px（菜单在图标上方）
+            mx, my = x, y - h - gap
             if my < wy:
                 # 上方空间不足：改为显示在鼠标下方
-                my = y + 8
-
-            # 边缘翻转：菜单不超出工作区
+                my = y + gap
             if mx + w > wx + sw:
-                mx = wx + sw - w - 4
+                mx = wx + sw - w - edge
             if my + h > wy + sh:
-                my = wy + sh - h - 4
-            mx = max(wx, mx)
-            my = max(wy, my)
+                my = wy + sh - h - edge
+            mx, my = clamp_into_area(mx, my, w, h, wx, wy, sw, sh)
 
             # 移除任务栏图标 + 移除 APPWINDOW 强制任务栏样式
             set_tool_window(hwnd)
@@ -118,6 +108,12 @@ class TrayWindowMixin:
             # 置顶（只置顶不移动；勿声明 argtypes——进程级共享 windll；hWndInsertAfter 用 64 位指针）
             user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # TOPMOST | NOSIZE | NOMOVE
             moved = user32.MoveWindow(hwnd, mx, my, w, h, True)
+            try:
+                if getattr(self, "_tray_menu_window", None):
+                    self._tray_menu_window.evaluate_js(
+                        "window.__playTrayMenuIn && window.__playTrayMenuIn()")
+            except Exception:
+                pass
             log.info(f"Tray menu shown at ({mx}, {my}) size={w}x{h}, ok={moved}")
             return True
         except Exception as e:
@@ -150,6 +146,13 @@ class TrayWindowMixin:
                 startup = is_launch_at_startup()
             except Exception:
                 pass
+            clipboard_paused = False
+            try:
+                from core.clipboard_monitor import clipboard_monitor
+                clipboard_paused = bool(clipboard_monitor.is_paused)
+            except Exception:
+                pass
+            clipboard_enabled = bool(self._config.get("clipboard_auto_translate", False))
             return [
                 {"type": "header", "text": "青欣翻译"},
                 {"type": "item", "text": "显示窗口", "action": "show", "icon": "show"},
@@ -164,6 +167,10 @@ class TrayWindowMixin:
                  "sub": True, "checked": on_top},
                 {"type": "item", "text": "开机自启", "action": "startup",
                  "sub": True, "checked": startup},
+                {"type": "item",
+                 "text": "恢复剪贴板翻译" if clipboard_paused else "暂停剪贴板翻译",
+                 "action": "clipboard-pause", "sub": True,
+                 "disabled": not clipboard_enabled},
                 {"type": "sep"},
                 {"type": "item", "text": "清空历史记录", "action": "clear-history", "icon": "trash"},
                 {"type": "sep"},
@@ -188,6 +195,9 @@ class TrayWindowMixin:
                 self.tray_toggle_on_top()
             elif action == "startup":
                 self.tray_toggle_startup()
+            elif action == "clipboard-pause":
+                from core.clipboard_monitor import clipboard_monitor
+                self.set_clipboard_monitor_paused(not bool(clipboard_monitor.is_paused))
             elif action == "clear-history":
                 self.clear_history()
             elif action == "quit":
@@ -281,9 +291,6 @@ class TrayWindowMixin:
     def show_tray_menu(self, x: int, y: int) -> None:
         """显示自定义托盘菜单（右键托盘图标时由 main 调用）"""
         try:
-            if not self._tray_menu_window:
-                log.warning("Tray menu window not available")
-                return
             # 菜单显示前先隐藏 tooltip（两者不应同时出现）
             self.hide_tray_tooltip()
             # 100% DPI 屏用 Skia 自绘（自定义圆角+阴影）；高 DPI 屏回退 WebView2
@@ -429,8 +436,20 @@ class TrayWindowMixin:
                             ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
             rect = RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            user32.MoveWindow(hwnd, rect.left, rect.top, max(width, 100), max(height, 100), True)
-            log.debug(f"Tray menu resize to {width}x{height}")
+            width = max(100, int(width))
+            height = max(100, int(height))
+            self._tray_menu_logical_size = (width, height)
+            target = getattr(self, "_tray_menu_target", None)
+            if target:
+                tx, ty = target
+            else:
+                tx = (rect.left + rect.right) // 2
+                ty = (rect.top + rect.bottom) // 2
+            scale = screen_scale_at(self, tx, ty)
+            phys_w = max(1, int(round(width * scale)))
+            phys_h = max(1, int(round(height * scale)))
+            user32.MoveWindow(hwnd, rect.left, rect.top, phys_w, phys_h, True)
+            log.debug(f"Tray menu resize to {width}x{height} scale={scale:.2f} -> {phys_w}x{phys_h}")
         except Exception as e:
             log.debug(f"resize_tray_menu failed: {e}")
         finally:
@@ -470,26 +489,6 @@ class TrayWindowMixin:
             return 0
         return 0
 
-    def _apply_round_region(self, hwnd, w: int, h: int, radius: int = 20, inset: int = 0):
-        """给窗口设置圆角窗口区域（四角真正透明，只保留圆角卡片）
-
-        radius: CreateRoundRectRgn 的圆角椭圆尺寸（2x 对应 CSS border-radius）。
-        inset: 从窗口边缘向内收缩的像素数（用于裁掉 DWM 1px 轮廓/边缘杂色）。
-        气泡/tooltip 用 20x20（CSS 10px）；悬浮按钮小窗口用 16x16（CSS 8px）。
-        """
-        try:
-            import ctypes
-            u32 = win32_user32
-            # CreateRoundRectRgn 在 gdi32.dll（不在 user32.dll）！
-            gdi32 = ctypes.WinDLL('gdi32')
-            # 从边缘向内收缩 inset 像素（w+1-2*inset 等）
-            rgn = gdi32.CreateRoundRectRgn(
-                inset, inset, w + 1 - inset, h + 1 - inset, radius, radius)
-            if rgn:
-                u32.SetWindowRgn(hwnd, rgn, True)
-        except Exception as e:
-            log.debug(f"Round region failed: {e}")
-
     def _win32_show_tray_tooltip(self, x: int, y: int) -> bool:
         """用 Win32 API 在托盘图标旁显示 tooltip（固定显示在图标上方）"""
         try:
@@ -503,29 +502,33 @@ class TrayWindowMixin:
                             ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
             rect = RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            w = rect.right - rect.left
-            h = rect.bottom - rect.top
-            # 兜底：离屏/未渲染时 WebView2 可能报告 1px 高布局（或 0），
-            # 用 1px 计算定位会整体偏低 31px（1 vs 32）；统一按实际内容高度兜底
-            if h <= 0 or h < 10:
-                w, h = 150, 32
+            scale = screen_scale_at(self, x, y)
+            logical = getattr(self, "_tray_tooltip_logical_size", None)
+            if logical:
+                w = max(1, int(round(logical[0] * scale)))
+                h = max(1, int(round(logical[1] * scale)))
+            else:
+                w = rect.right - rect.left
+                h = rect.bottom - rect.top
+                # 兜底：离屏/未渲染时 WebView2 可能报告 1px 高布局（或 0）
+                if h <= 0 or h < 10:
+                    w = max(1, int(round(150 * scale)))
+                    h = max(1, int(round(32 * scale)))
 
             # 定位：以鼠标位置为基准，tooltip 显示在鼠标上方（原生 tooltip 行为）。
-            # 间距 42px；水平往左挪 48px（用户实测 x-45 偏右，往左挪 3px）。
-            # 注意：不能锚定 Windows 任务栏 TrayNotifyWnd——用户在 Dock 上的图标位置不同。
-            # v2 物理坐标下偏移量按 DPI 缩放（高 DPI 屏显示位置才正确）
-            scale = self._screen_dpi_at(x, y) / 96.0
+            # 间距 42px；水平往左挪 48px；偏移量按目标屏 DPI 缩放。
+            ax, ay, aw, ah = work_area_at(user32, x, y)
             off_x = int(round(48 * scale))
             off_y = int(round(42 * scale))
+            edge = int(round(4 * scale))
             mx, my = x - off_x, y - h - off_y
-            if my < 0:
+            if my < ay:
                 my = y + int(round(16 * scale))
-            # 水平贴屏幕右缘翻转
-            sw = user32.GetSystemMetrics(0)
-            if mx + w > sw:
-                mx = sw - w - 4
-            mx = max(0, mx)
-            my = max(0, my)
+            if mx + w > ax + aw:
+                mx = ax + aw - w - edge
+            if my + h > ay + ah:
+                my = ay + ah - h - edge
+            mx, my = clamp_into_area(mx, my, w, h, ax, ay, aw, ah)
 
             # 移除任务栏图标 + 禁止激活（WS_EX_TOOLWINDOW + WS_EX_NOACTIVATE）
             set_tool_window(hwnd, no_activate=True)
@@ -536,6 +539,12 @@ class TrayWindowMixin:
             user32.ShowWindow(hwnd, 9)   # SW_RESTORE
             user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # TOPMOST
             user32.MoveWindow(hwnd, mx, my, w, h, True)
+            try:
+                if getattr(self, "_tray_tooltip_window", None):
+                    self._tray_tooltip_window.evaluate_js(
+                        "window.__playTooltipIn && window.__playTooltipIn()")
+            except Exception:
+                pass
             log.debug(f"Tray tooltip shown at ({mx}, {my}) size={w}x{h}")
             return True
         except Exception as e:
@@ -565,8 +574,6 @@ class TrayWindowMixin:
         - 3 秒最大显示时长兜底
         """
         try:
-            if not self._tray_tooltip_window:
-                return
             # 托盘菜单可见期间屏蔽 tooltip：右键菜单打开后鼠标仍停在托盘图标上，
             # WM_MOUSEMOVE 会持续触发，tooltip 弹出会遮挡菜单
             if self._tray_menu_visible():
@@ -685,8 +692,20 @@ class TrayWindowMixin:
                             ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
             rect = RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            user32.MoveWindow(hwnd, rect.left, rect.top, max(width, 80), max(height, 26), True)
-            log.debug(f"Tray tooltip resize to {width}x{height}")
+            width = max(80, int(width))
+            height = max(26, int(height))
+            self._tray_tooltip_logical_size = (width, height)
+            target = getattr(self, "_tray_tooltip_target", None)
+            if target:
+                tx, ty = target
+            else:
+                tx = (rect.left + rect.right) // 2
+                ty = (rect.top + rect.bottom) // 2
+            scale = screen_scale_at(self, tx, ty)
+            phys_w = max(1, int(round(width * scale)))
+            phys_h = max(1, int(round(height * scale)))
+            user32.MoveWindow(hwnd, rect.left, rect.top, phys_w, phys_h, True)
+            log.debug(f"Tray tooltip resize to {width}x{height} scale={scale:.2f} -> {phys_w}x{phys_h}")
         except Exception as e:
             log.debug(f"resize_tray_tooltip failed: {e}")
         finally:

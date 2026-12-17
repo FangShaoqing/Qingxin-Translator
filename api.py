@@ -33,6 +33,39 @@ from ui.windows.tray_window import TrayWindowMixin
 from ui.windows.hover_window import HoverWindowMixin
 
 
+class _StreamChunkPusher:
+    """流式分块合并器：首块立即推送，之后每 interval 秒合并推送一次。"""
+
+    def __init__(self, emit, interval: float = 0.04, clock=None):
+        self._emit = emit
+        self._interval = float(interval)
+        self._clock = clock or time.monotonic
+        self._buffer = []
+        self._first_flushed = False
+        self._last_flush = None
+
+    def push(self, chunk: str) -> None:
+        if not chunk:
+            return
+        self._buffer.append(chunk)
+        now = self._clock()
+        if (not self._first_flushed or self._last_flush is None
+                or now - self._last_flush >= self._interval):
+            self.flush(now)
+
+    def flush(self, now=None) -> None:
+        if not self._buffer:
+            return
+        text = "".join(self._buffer)
+        self._buffer.clear()
+        self._first_flushed = True
+        self._last_flush = self._clock() if now is None else now
+        try:
+            self._emit(text)
+        except Exception:
+            pass
+
+
 class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
     """Python与JS通信的API类"""
 
@@ -40,8 +73,12 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                  settings_service=None, history_service=None,
                  favorite_service=None, backup_service=None, update_service=None):
         self._window = None
+        self._main_logical_size = None
+        # True while our own programmatic minimize/restore runs (WndProc passthrough)
+        self._main_anim_passthrough = False
         self._bubble_window = None
         self._tray_menu_window = None
+        self._aux_factory = None
         self._hotkey_manager = None
         self._bubble_timer = None
         self._bubble_visible = False  # 自维护气泡可见状态
@@ -50,6 +87,16 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         self._bubble_pinned = False
         self._bubble_speaking = False
         self._bubble_hovered = False
+        self._bubble_drag_state = None
+        self._bubble_logical_w = 0
+        self._bubble_logical_h = 0
+        self._bubble_target = None
+        self._tray_menu_logical_size = None
+        self._tray_menu_target = None
+        self._tray_tooltip_logical_size = None
+        self._tray_tooltip_target = None
+        self._hover_btn_logical_size = None
+        self._hover_btn_target = None
         self._last_bubble_source = ""
         self._tray_tooltip_window = None
         self._tray_tooltip_timer = None
@@ -82,7 +129,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             config_store=self._config, favorite_service=self._favorite_service)
         self._translation_service = translation_service or TranslationService(
             config_store=self._config,
-            history_sink=self._history_service.add,
+            history_sink=self._history_service.add_async,
             auto_copy=self._auto_copy_result,
         )
         self._settings_service = settings_service or SettingsService(
@@ -103,8 +150,14 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         self._bubble_layout_event = threading.Event()
         self._tray_menu_ready_event = threading.Event()
         self._tooltip_layout_event = threading.Event()
+        self._hover_btn_ready = False
         self._hover_btn_ready_event = threading.Event()
         self._hover_btn_layout_event = threading.Event()
+        # 惰性窗口页面加载完成事件
+        self._bubble_loaded_event = threading.Event()
+        self._tray_menu_loaded_event = threading.Event()
+        self._tray_tooltip_loaded_event = threading.Event()
+        self._hover_btn_loaded_event = threading.Event()
         # 桌面外壳适配器（A2/A3）：Win32 指标、卡片渲染选择与窗口控制器集中到 ui/windows
         self._windows = WindowManager()
         self._card_renderer = CardRendererFactory(self)
@@ -173,6 +226,54 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         """设置pywebview窗口引用"""
         self._window = window
 
+    def set_aux_window_factory(self, factory):
+        """注入辅助窗口惰性工厂（composition root 调用）。"""
+        self._aux_factory = factory
+
+    def ensure_bubble_window(self):
+        if self._bubble_window is not None:
+            return self._bubble_window
+        if self._aux_factory is None:
+            return None
+        try:
+            return self._aux_factory.ensure_bubble()
+        except Exception as e:
+            log.warning(f"ensure_bubble_window failed: {e}")
+            return None
+
+    def ensure_tray_menu_window(self):
+        if self._tray_menu_window is not None:
+            return self._tray_menu_window
+        if self._aux_factory is None:
+            return None
+        try:
+            return self._aux_factory.ensure_tray_menu()
+        except Exception as e:
+            log.warning(f"ensure_tray_menu_window failed: {e}")
+            return None
+
+    def ensure_tray_tooltip_window(self):
+        if self._tray_tooltip_window is not None:
+            return self._tray_tooltip_window
+        if self._aux_factory is None:
+            return None
+        try:
+            return self._aux_factory.ensure_tray_tooltip()
+        except Exception as e:
+            log.warning(f"ensure_tray_tooltip_window failed: {e}")
+            return None
+
+    def ensure_hover_btn_window(self):
+        if self._hover_btn_window is not None:
+            return self._hover_btn_window
+        if self._aux_factory is None:
+            return None
+        try:
+            return self._aux_factory.ensure_hover_btn()
+        except Exception as e:
+            log.warning(f"ensure_hover_btn_window failed: {e}")
+            return None
+
     def start_main_dpi_follow(self, window):
         """主窗口跨屏 DPI 自适应（per-monitor v2 下调用）
 
@@ -199,7 +300,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 last_dpi = None
                 logical_w = None
                 logical_h = None
-                while not stop.wait(0.5):
+                while not stop.wait(0.12):
                     try:
                         if window is None:
                             continue
@@ -223,14 +324,19 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                             # 跨屏：按旧逻辑基准 × 新 dpi/96 调整物理尺寸
                             new_w = max(100, int(round(logical_w * dpi / 96)))
                             new_h = max(60, int(round(logical_h * dpi / 96)))
-                            # 保持鼠标在窗口内的相对位置（调整后鼠标仍停在标题栏相对位置）
                             try:
                                 pt = POINT()
                                 u32.GetCursorPos(ctypes.byref(pt))
-                                rel_x = (pt.x - rect.left) / cur_w if cur_w > 0 else 0.5
-                                rel_y = (pt.y - rect.top) / cur_h if cur_h > 0 else 0.5
-                                new_left = int(pt.x - rel_x * new_w)
-                                new_top = int(pt.y - rel_y * new_h)
+                                inside = (rect.left <= pt.x < rect.right
+                                          and rect.top <= pt.y < rect.bottom)
+                                if inside and cur_w > 0 and cur_h > 0:
+                                    # 保持鼠标在窗口内的相对位置（拖动跨屏不脱离标题栏）
+                                    rel_x = (pt.x - rect.left) / cur_w
+                                    rel_y = (pt.y - rect.top) / cur_h
+                                    new_left = int(pt.x - rel_x * new_w)
+                                    new_top = int(pt.y - rel_y * new_h)
+                                else:
+                                    new_left, new_top = int(rect.left), int(rect.top)
                                 u32.MoveWindow(hwnd, new_left, new_top, new_w, new_h, True)
                                 log.info(f"Main window DPI adaptive: {last_dpi}->{dpi}, "
                                          f"resize {new_w}x{new_h} at ({new_left},{new_top})")
@@ -436,6 +542,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
 
     def export_backup(self, target_path: str = "", password: str = "") -> dict:
         """导出配置 + 历史记录为 zip 备份包；可选备份密码加密 Key（F3）。"""
+        self.flush_pending_history()
         return self._backup_service.export_backup(target_path, password)
 
     def preview_backup(self, file_path: str, password: str = "") -> dict:
@@ -444,6 +551,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
 
     def import_backup(self, file_path: str, password: str = "") -> dict:
         """校验通过后从 zip 备份包恢复配置 + 历史记录（先备份当前文件，重启生效）"""
+        self.flush_pending_history()
         return self._backup_service.import_backup(file_path, password)
     
     def translate(self, text: str, source_lang: str = None, target_lang: str = None,
@@ -461,13 +569,18 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             with self._translate_lock:
                 self._translate_cancels[request_id] = cancel_event
 
-        def on_chunk(chunk: str):
+        def _emit_chunk(chunk_text: str):
             try:
                 if self._window:
                     self._window.evaluate_js(
-                        self._js_call("__onTranslateChunk", chunk, request_id))
+                        self._js_call("__onTranslateChunk", chunk_text, request_id))
             except Exception:
                 pass  # 推送失败不影响翻译
+
+        pusher = _StreamChunkPusher(_emit_chunk)
+
+        def on_chunk(chunk: str):
+            pusher.push(chunk)
 
         try:
             result = self._translation_service.translate(
@@ -475,6 +588,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 on_chunk=on_chunk, cancel_event=cancel_event,
             )
         except Exception as e:
+            pusher.flush()
             log.error(f"Translation failed: {e}", exc_info=True)
             code, message = localize_error_message(str(e))
             try:
@@ -489,6 +603,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 with self._translate_lock:
                     self._translate_cancels.pop(request_id, None)
 
+        pusher.flush()
         if result.success:
             log.info(f"Translation success: {redact_text(result.translated_text, result.target_lang)}")
             log_debug_text("Translation result", result.translated_text)
@@ -679,6 +794,15 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         except Exception as e:
             log.debug(f"get_history failed: {e}")
             return []
+
+    def flush_pending_history(self, timeout: float = 2.0) -> bool:
+        """等待后台历史写入队列清空（退出前调用）。"""
+        try:
+            if hasattr(self._history_service, "flush"):
+                return bool(self._history_service.flush(timeout=timeout))
+        except Exception as e:
+            log.debug(f"flush_pending_history failed: {e}")
+        return True
 
     def clear_history(self) -> dict:
         """清空历史记录"""
@@ -985,6 +1109,32 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         except Exception as e:
             log.error(f"Clipboard translate error: {e}", exc_info=True)
 
+    def _begin_main_minimize_animation(self) -> bool:
+        """WndProc hook: animate taskbar/keyboard minimize before minimizing."""
+        try:
+            import main as main_module
+            return bool(main_module._animate_main_window_minimize(self._window))
+        except Exception as e:
+            log.debug(f"Begin main minimize animation failed: {e}")
+            return False
+
+    def _begin_main_restore_animation(self) -> bool:
+        """WndProc hook: animate taskbar restore before restoring."""
+        try:
+            import main as main_module
+            return bool(main_module._animate_main_window_restore(self._window))
+        except Exception as e:
+            log.debug(f"Begin main restore animation failed: {e}")
+            return False
+
+    def activate_main_window(self) -> None:
+        """WndProc hook: another instance asked us to show/raise the window."""
+        try:
+            import main as main_module
+            main_module._show_window()
+        except Exception as e:
+            log.debug(f"Activate main window failed: {e}")
+
     def show_window_from_tray(self) -> dict:
         """托盘菜单：显示主窗口"""
         try:
@@ -999,12 +1149,13 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         """托盘菜单：隐藏主窗口"""
         try:
             if self._window:
-                self._window.hide()
                 try:
                     import main as main_module
+                    if not main_module._animate_main_window_hide(self._window):
+                        self._window.hide()
                     main_module._window_visible = False
                 except Exception:
-                    pass
+                    self._window.hide()
                 log.info("Tray menu: window hidden")
             return {"success": True}
         except Exception as e:
@@ -1325,8 +1476,14 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             return {"success": False, "error": message, "error_code": code}
     
     def minimize_window(self) -> None:
-        """最小化窗口"""
+        """最小化窗口（带收起动画）"""
         if self._window:
+            try:
+                import main as main_module
+                if main_module._animate_main_window_minimize(self._window):
+                    return
+            except Exception as e:
+                log.debug(f"Animated minimize failed, fallback: {e}")
             self._window.minimize()
     
     def set_on_top(self, on_top: bool) -> None:
@@ -1371,13 +1528,18 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         minimize_to_tray = config.get("minimize_to_tray", True)
         log.info(f"close_window called, minimize_to_tray={minimize_to_tray}")
         if minimize_to_tray and self._window:
-            self._window.hide()
-            # 更新 main 模块的窗口状态
             try:
                 import main as main_module
+                if not main_module._animate_main_window_hide(self._window):
+                    self._window.hide()
                 main_module._window_visible = False
-            except ImportError:
-                pass
+            except Exception:
+                self._window.hide()
+                try:
+                    import main as main_module
+                    main_module._window_visible = False
+                except ImportError:
+                    pass
             # 手动关闭窗口 = 取消置顶（窗口已隐藏，置顶无意义；
             # 避免托盘菜单"窗口置顶"仍显示开启状态，下次唤起不会意外置顶）
             try:
@@ -1393,9 +1555,60 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             self._window.destroy()
     
     def resize(self, width: int, height: int) -> None:
-        """调整窗口大小（主窗口 JS 内容自适应调用）"""
-        if self._window:
-            self._window.resize(width, height)
+        """记录并应用主窗口逻辑尺寸（JS 内容自适应调用）。
+
+        不能用 pywebview window.resize：它以 WinForms 缓存的 Location 为锚点，
+        而启动时 _on_main_loaded 跨线程 SetWindowPos 后缓存可能仍是 (-10000,-10000)，
+        会把刚恢复位置的窗口重新移回屏幕外。这里改用 Win32 当前物理 rect。
+        """
+        if not self._window:
+            return
+        try:
+            w = max(1, int(round(width)))
+            h = max(1, int(round(height)))
+        except Exception:
+            return
+        self._main_logical_size = (w, h)
+        self.apply_main_resize()
+
+    def apply_main_resize(self) -> None:
+        """按主窗口当前所在屏 DPI 应用最近一次逻辑尺寸（保留左上角）。"""
+        if not self._window:
+            return
+        size = getattr(self, "_main_logical_size", None)
+        if not size:
+            return
+        logical_w, logical_h = size
+        try:
+            hwnd = self._window_hwnd_of(self._window)
+            if hwnd:
+                import ctypes
+
+                class RECT(ctypes.Structure):
+                    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+                rect = RECT()
+                if win32_user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    left, top = int(rect.left), int(rect.top)
+                    # 仍在屏幕外初始化位置：等 _on_main_loaded 定位后再按目标屏 DPI 应用
+                    if left <= -9000 and top <= -9000:
+                        return
+                    from ui.windows.dpi import screen_scale_at
+                    scale = screen_scale_at(
+                        self, (left + int(rect.right)) // 2,
+                        (top + int(rect.bottom)) // 2)
+                    phys_w = max(1, int(round(logical_w * scale)))
+                    phys_h = max(1, int(round(logical_h * scale)))
+                    win32_user32.SetWindowPos(
+                        hwnd, None, left, top, phys_w, phys_h,
+                        0x0004 | 0x0010)  # NOZORDER | NOACTIVATE
+                    return
+        except Exception as e:
+            log.debug(f"Main win32 resize failed, fallback to pywebview: {e}")
+        try:
+            self._window.resize(logical_w, logical_h)
+        except Exception as e:
+            log.error(f"Resize window error: {e}")
     
     def get_position(self) -> dict:
         """获取窗口位置"""
@@ -1415,9 +1628,28 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 log.error(f"Move window error: {e}")
     
     def move_relative(self, dx: int, dy: int) -> None:
-        """相对移动窗口（基于当前位置偏移）"""
+        """相对移动主窗口（dx/dy 为 CSS 逻辑像素，跨屏按当前屏 DPI 换算物理位移）"""
         if self._window:
             try:
+                hwnd = self._window_hwnd_of(self._window)
+                if hwnd:
+                    import ctypes
+                    from ui.windows.dpi import screen_scale_at
+
+                    class RECT(ctypes.Structure):
+                        _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                    ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+                    rect = RECT()
+                    if win32_user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        scale = screen_scale_at(
+                            self, (rect.left + rect.right) // 2,
+                            (rect.top + rect.bottom) // 2)
+                        px = int(round(dx * scale))
+                        py = int(round(dy * scale))
+                        win32_user32.SetWindowPos(
+                            hwnd, None, int(rect.left) + px, int(rect.top) + py,
+                            0, 0, 0x0001 | 0x0004 | 0x0010)
+                        return
                 x = self._window.x
                 y = self._window.y
                 self._window.move(x + dx, y + dy)
@@ -1551,12 +1783,13 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             log.info(f"Selection error in main window mode: {redact_text(message)}")
             try:
                 if self._window:
-                    self._window.show()
-                    self._window.restore()
                     import main as main_module
+                    anim_token, anim_hwnd = main_module._prepare_main_fade_in(self._window)
+                    main_module._programmatic_show(self._window)
                     main_module._window_visible = True
                     # 显示错误到译文区
                     self._window.evaluate_js(self._js_call("__onTranslateError", str(message)))
+                    main_module._finish_main_fade_in(self._window, anim_token, anim_hwnd)
             except Exception as e:
                 log.debug(f"Window mode error display failed: {e}")
         else:
@@ -1591,9 +1824,11 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         try:
             if self._window:
                 log.info("Showing window for selection translate...")
-                self._window.show()
-                self._window.restore()
-                
+                import main as main_module
+                anim_token, anim_hwnd = main_module._prepare_main_fade_in(self._window)
+                main_module._programmatic_show(self._window)
+                main_module._window_visible = True
+
                 # 用 Win32 API 临时置顶（从 pywebview 线程调用，有正确的上下文）
                 try:
                     import ctypes
@@ -1616,6 +1851,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 except Exception as e:
                     log.debug(f"Win32 topmost failed: {e}")
                 
+                main_module._finish_main_fade_in(self._window, anim_token, anim_hwnd)
                 log.info("Window shown and restored for selection translate")
             else:
                 log.warning("_show_window_for_selection: no window available")
@@ -1645,9 +1881,12 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
 
     # ========== 更新 ==========
     
-    def check_update(self) -> dict:
+    def check_update(self, force: bool = False) -> dict:
         """检查 GitHub 最新版本（限流/网络错误转中文提示）并解析校验值。"""
-        return self._update_service.check_update()
+        try:
+            return self._update_service.check_update(force=force)
+        except TypeError:
+            return self._update_service.check_update()
 
     def open_download_page(self, url: str) -> dict:
         """在浏览器中打开下载页面（仅允许 http/https）"""

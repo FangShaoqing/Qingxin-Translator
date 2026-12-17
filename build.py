@@ -40,18 +40,16 @@ config = {
     # 应用图标
     'icon': str(ROOT_DIR / 'resources' / 'icons' / 'app.ico'),
     
-    # 需要包含的数据文件
+    # 需要包含的数据文件（只打包运行时实际使用的图标，避免把设计源图/多尺寸图标带入安装包）
     'datas': [
-        (str(ROOT_DIR / 'resources' / 'icons'), 'resources/icons'),
+        (str(ROOT_DIR / 'resources' / 'icons' / 'app_32.png'), 'resources/icons'),
+        (str(ROOT_DIR / 'resources' / 'icons' / 'icon_32.png'), 'resources/icons'),
         (str(ROOT_DIR / 'web'), 'web'),
         (str(ROOT_DIR / 'core' / 'ocr.ps1'), 'core'),  # Windows OCR 脚本（图片翻译依赖）
     ],
     
     # 需要包含的隐藏导入
     'hiddenimports': [
-        'pynput',
-        'pynput.keyboard',
-        'pynput.mouse',
         'langdetect',
         'peewee',
         'httpx',
@@ -69,12 +67,17 @@ config = {
     ],
 
     # 排除的模块（减小体积）
-    # 注意：不要排除 numpy——skia-python 144 的像素缓冲依赖 numpy，
-    # 排除后玻璃菜单/tooltip 渲染报 "No module named 'numpy'"（2026-08 v0.3.3 实测）
+    # - numpy：玻璃渲染改用 skia.Surface.MakeRasterN32Premul，不再走会懒加载
+    #   numpy 的 Surface(W, H)；排除后省去 OpenBLAS DLL 等约 26 MB。
+    # - PIL 未使用插件：运行时不调用 ImageFont/ImageCms（只做 PNG/JPEG/WebP/AVIF
+    #   解码与 ImageTk 截图选区），排除字体渲染与色彩管理插件。
     'excludes': [
         'matplotlib',
         'pandas',
         'scipy',
+        'numpy',
+        'PIL._imagingft',
+        'PIL._imagingcms',
         'PySide6',
         'PySide6.QtCore',
         'PySide6.QtGui',

@@ -5,7 +5,12 @@ HistoryService / FavoriteService：封装 Peewee 模型，提供去重、收藏�
 """
 
 import datetime
+import queue
+import threading
+import time
 from typing import List, Optional
+
+from core.logger import log
 
 
 class FavoriteService:
@@ -41,6 +46,32 @@ class FavoriteService:
         Favorite, _ = self._models()
         fav = Favorite.select().where(Favorite.source_text == source_text).first()
         return fav.to_dict() if fav is not None else None
+
+    def get_map_by_sources(self, source_texts) -> dict:
+        """批量查询收藏：一次 IN 查询（按 SQLite 参数上限分块）+ 分组名预取。"""
+        Favorite, FavoriteGroup = self._models()
+        texts = list({t for t in source_texts if t is not None})
+        if not texts:
+            return {}
+        group_names = {g.id: g.name for g in FavoriteGroup.select()}
+        result = {}
+        chunk_size = 500
+        for i in range(0, len(texts), chunk_size):
+            chunk = texts[i:i + chunk_size]
+            for fav in Favorite.select().where(Favorite.source_text.in_(chunk)):
+                if fav.source_text in result:
+                    continue
+                result[fav.source_text] = {
+                    "id": fav.id,
+                    "source_text": fav.source_text,
+                    "translated_text": fav.translated_text,
+                    "source_lang": fav.source_lang,
+                    "target_lang": fav.target_lang,
+                    "group_id": fav.group_id,
+                    "group_name": group_names.get(fav.group_id, ""),
+                    "created_at": fav.created_at.isoformat(),
+                }
+        return result
 
     def set_group(self, source_text: str, group_id: int) -> bool:
         """移动收藏到指定分组；收藏或分组不存在时返回 False。"""
@@ -98,9 +129,18 @@ class FavoriteService:
         return False
 
     def list_groups(self) -> List[dict]:
-        _, FavoriteGroup = self._models()
+        Favorite, FavoriteGroup = self._models()
         FavoriteGroup.get_or_create_default()
-        return [g.to_dict() for g in FavoriteGroup.get_all_groups()]
+        counts = Favorite.count_by_group()
+        return [
+            {
+                "id": g.id,
+                "name": g.name,
+                "created_at": g.created_at.isoformat(),
+                "count": counts.get(g.id, 0),
+            }
+            for g in FavoriteGroup.get_all_groups()
+        ]
 
     def create_group(self, name: str) -> dict:
         _, FavoriteGroup = self._models()
@@ -130,6 +170,11 @@ class HistoryService:
     def __init__(self, config_store=None, favorite_service: Optional[FavoriteService] = None):
         self._config = config_store
         self._favorites = favorite_service or FavoriteService()
+        self._write_queue = None
+        self._writer_thread = None
+        self._writer_lock = threading.Lock()
+        self._pending_cond = threading.Condition()
+        self._pending = 0
 
     def _history(self):
         from models.history import History
@@ -165,6 +210,50 @@ class HistoryService:
                 pass
         return History.add(source_text, translated_text, source_lang, target_lang, engine)
 
+    def _ensure_writer(self) -> None:
+        with self._writer_lock:
+            if self._write_queue is not None:
+                return
+            self._write_queue = queue.Queue()
+            self._writer_thread = threading.Thread(
+                target=self._writer_loop, daemon=True, name="HistoryWriter")
+            self._writer_thread.start()
+
+    def _writer_loop(self) -> None:
+        while True:
+            item = self._write_queue.get()
+            try:
+                self.add(*item)
+            except Exception as e:
+                log.warning(f"Async history write failed: {e}")
+            finally:
+                with self._pending_cond:
+                    self._pending -= 1
+                    if self._pending <= 0:
+                        self._pending = 0
+                        self._pending_cond.notify_all()
+                self._write_queue.task_done()
+
+    def add_async(self, source_text: str, translated_text: str,
+                  source_lang: str, target_lang: str, engine: str) -> None:
+        """后台队列写入历史，避免 SQLite 提交阻塞翻译返回。"""
+        self._ensure_writer()
+        with self._pending_cond:
+            self._pending += 1
+        self._write_queue.put(
+            (source_text, translated_text, source_lang, target_lang, engine))
+
+    def flush(self, timeout: float = 2.0) -> bool:
+        """等待后台历史写入队列清空；超时返回 False。"""
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._pending_cond:
+            while self._pending > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._pending_cond.wait(remaining)
+            return True
+
     def get_history(self, keyword: str = None, favorites_only: bool = False,
                     limit: int = 100) -> List[dict]:
         History = self._history()
@@ -172,14 +261,24 @@ class HistoryService:
             records = list(History.search(keyword, limit=limit))
         else:
             records = list(History.get_recent(limit=limit))
+        fav_map = None
+        if hasattr(self._favorites, "get_map_by_sources"):
+            try:
+                fav_map = self._favorites.get_map_by_sources(
+                    [record.source_text for record in records])
+            except Exception as e:
+                log.debug(f"Batch favorite lookup failed, falling back: {e}")
         result = []
         for record in records:
             data = record.to_dict()
-            fav = None
-            if hasattr(self._favorites, "get_by_source"):
+            if fav_map is not None:
+                fav = fav_map.get(record.source_text)
+                is_fav = fav is not None
+            elif hasattr(self._favorites, "get_by_source"):
                 fav = self._favorites.get_by_source(record.source_text)
                 is_fav = fav is not None
             else:
+                fav = None
                 is_fav = self._favorites.is_favorited(record.source_text)
             data["is_favorited"] = is_fav
             if fav is not None:

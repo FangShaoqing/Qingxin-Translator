@@ -36,9 +36,11 @@ class _Window:
 def _patch(monkeypatch, hwnd=0x1234):
     fake_user32 = MagicMock()
     set_tool = MagicMock(return_value=True)
+    set_round = MagicMock(return_value=True)
     get_hwnd = MagicMock(return_value=hwnd)
     monkeypatch.setattr(aux_lifecycle, 'win32_user32', fake_user32)
     monkeypatch.setattr(aux_lifecycle, 'set_tool_window', set_tool)
+    monkeypatch.setattr(aux_lifecycle, 'set_round_corners', set_round)
     monkeypatch.setattr(aux_lifecycle, 'get_native_hwnd', get_hwnd)
     return fake_user32, set_tool, get_hwnd
 
@@ -53,6 +55,7 @@ def test_before_show_marks_tool_window(monkeypatch):
     fake_user32.FindWindowW.assert_not_called()
     get_hwnd.assert_called_with(win)
     set_tool.assert_called_once_with(0x1234)
+    aux_lifecycle.set_round_corners.assert_called_once_with(0x1234)
 
 
 def test_loaded_hides_window_once(monkeypatch):
@@ -84,3 +87,4 @@ def test_falls_back_to_title_when_native_handle_missing(monkeypatch):
     win.events.fire('shown')
     fake_user32.FindWindowW.assert_called_once_with(None, 'QXTest')
     set_tool.assert_called_once_with(0x5678)
+    aux_lifecycle.set_round_corners.assert_called_once_with(0x5678)

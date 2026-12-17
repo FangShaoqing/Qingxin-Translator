@@ -13,10 +13,16 @@ kernel32 = ctypes.windll.kernel32
 
 LRESULT = ctypes.c_ssize_t
 
+GWL_STYLE = -16
 GWL_EXSTYLE = -20
+WS_MINIMIZEBOX = 0x00020000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
+WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
+LWA_ALPHA = 0x00000002
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWCP_ROUND = 2
 _SWP_FRAME_FLAGS = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
 
 
@@ -56,6 +62,78 @@ def set_tool_window(hwnd, no_activate: bool = False) -> bool:
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
         user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, _SWP_FRAME_FLAGS)
         return True
+    except Exception:
+        return False
+
+
+def ensure_minimize_box(hwnd) -> bool:
+    """Enable the standard taskbar minimize/restore toggle for a frameless window.
+
+    Borderless WinForms forms omit WS_MINIMIZEBOX, so Explorer treats their
+    taskbar button as non-minimizable and clicking the active button does
+    nothing. Restoring the style bit keeps the custom frameless look while
+    restoring native taskbar behavior (and the SC_MINIMIZE/SC_RESTORE path).
+    """
+    if not hwnd:
+        return False
+    try:
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        new_style = style | WS_MINIMIZEBOX
+        if new_style != style:
+            user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, _SWP_FRAME_FLAGS)
+        return True
+    except Exception:
+        return False
+
+
+def set_window_alpha(hwnd, alpha: int) -> bool:
+    """Set whole-window opacity (0-255), enabling WS_EX_LAYERED on demand."""
+    if not hwnd:
+        return False
+    try:
+        value = max(0, min(255, int(alpha)))
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if not (ex_style & WS_EX_LAYERED):
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED)
+        return bool(user32.SetLayeredWindowAttributes(hwnd, 0, value, LWA_ALPHA))
+    except Exception:
+        return False
+
+
+def clear_window_alpha(hwnd) -> bool:
+    """Restore a non-layered opaque window after an alpha animation."""
+    if not hwnd:
+        return False
+    try:
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex_style & WS_EX_LAYERED:
+            user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style & ~WS_EX_LAYERED)
+            user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, _SWP_FRAME_FLAGS)
+        return True
+    except Exception:
+        return False
+
+
+def set_round_corners(hwnd) -> bool:
+    """Request DWM native rounded corners for a top-level window (Win11+).
+
+    Combined with pywebview shadow=False, the window's rounded corners are
+    genuinely transparent (backdrop + DWM shadow show through, no dark frame
+    triangles), regardless of whether the desktop/app behind is light or dark.
+    """
+    if not hwnd:
+        return False
+    try:
+        dwmapi = ctypes.WinDLL('dwmapi')
+        fn = dwmapi.DwmSetWindowAttribute
+        fn.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        fn.restype = ctypes.c_long
+        pref = ctypes.c_int(DWMWCP_ROUND)
+        hr = fn(int(hwnd), DWMWA_WINDOW_CORNER_PREFERENCE,
+                ctypes.byref(pref), ctypes.sizeof(pref))
+        return hr == 0
     except Exception:
         return False
 

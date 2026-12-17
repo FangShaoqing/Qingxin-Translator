@@ -20,8 +20,10 @@ langdetect==1.0.9
 # Image Processing
 Pillow==13.0.0
 
-# Windows OCR (image translation)
-winsdk==1.0.0b10
+# Skia glass card rendering (app uses raster Surface API; numpy is only skia-python's
+# declared dependency, pinned for dev/test environment and excluded from the package)
+skia-python==144.1
+numpy==2.5.5
 
 # Encryption (portable password-protected backups, F3)
 cryptography==51.0.1

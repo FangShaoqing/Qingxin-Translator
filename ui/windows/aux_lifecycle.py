@@ -12,7 +12,9 @@ WS_EX_TOOLWINDOW via set_tool_window is sufficient and WebView2-safe.
 """
 
 from core.logger import log
-from ui.windows.win32 import get_native_hwnd, set_tool_window, user32 as win32_user32
+from ui.windows.win32 import (
+    get_native_hwnd, set_round_corners, set_tool_window, user32 as win32_user32,
+)
 
 
 def configure_aux_window(window, title: str, is_active=None) -> None:
@@ -28,6 +30,7 @@ def configure_aux_window(window, title: str, is_active=None) -> None:
             hwnd = win32_user32.FindWindowW(None, title)
         if hwnd:
             set_tool_window(hwnd)
+            set_round_corners(hwnd)
         return hwnd
 
     def _on_before_show():

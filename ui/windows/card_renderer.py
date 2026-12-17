@@ -12,6 +12,7 @@ import json
 from typing import Protocol, runtime_checkable
 
 from core.logger import log
+from ui.windows.dpi import work_area_at, clamp_into_area
 from ui.windows.win32 import user32 as win32_user32
 
 
@@ -48,17 +49,15 @@ class SkiaRenderer:
             user32.GetWindowRect(api._glass_menu.hwnd, ctypes.byref(rect))
             cw = rect.right - rect.left
             ch = rect.bottom - rect.top
+            ax, ay, aw, ah = work_area_at(user32, x, y)
             mx, my = x, y - ch - 8
-            sw = user32.GetSystemMetrics(0)
-            sh = user32.GetSystemMetrics(1)
-            if my < 0:
+            if my < ay:
                 my = y + 8
-            if mx + cw > sw:
-                mx = sw - cw - 4
-            if my + ch > sh:
-                my = sh - ch - 4
-            mx = max(0, mx)
-            my = max(0, my)
+            if mx + cw > ax + aw:
+                mx = ax + aw - cw - 4
+            if my + ch > ay + ah:
+                my = ay + ah - ch - 4
+            mx, my = clamp_into_area(mx, my, cw, ch, ax, ay, aw, ah)
             api._glass_menu.show(mx, my)
             log.info(f"Tray menu (glass) shown at ({mx}, {my}) size={cw}x{ch}")
             api._start_overlay_menu_lost_focus_watch()
@@ -89,14 +88,15 @@ class SkiaRenderer:
                     return False
             pad = 10
             card_h = 28
+            ax, ay, aw, ah = work_area_at(user32, x, y)
             mx, my = x - 48 - pad, y - card_h - 42 - pad
-            if my < 0:
+            if my < ay:
                 my = y + 16
-            sw = user32.GetSystemMetrics(0)
-            if mx + w > sw:
-                mx = sw - w - 4
-            mx = max(0, mx)
-            my = max(0, my)
+            if mx + w > ax + aw:
+                mx = ax + aw - w - 4
+            if my + h > ay + ah:
+                my = ay + ah - h - 4
+            mx, my = clamp_into_area(mx, my, w, h, ax, ay, aw, ah)
             api._glass_tip.show(mx, my)
             api._tray_tooltip_visible = True
             api._tray_tooltip_anchor = (x, y)
@@ -130,15 +130,13 @@ class SkiaRenderer:
                     return False
             pad = 11
             card_w, card_h = 56, 28
+            ax, ay, aw, ah = work_area_at(user32, x, y)
             mx, my = x + 14 - pad, y + 10 - pad
-            sw = user32.GetSystemMetrics(0)
-            sh = user32.GetSystemMetrics(1)
-            if mx + w > sw:
+            if mx + w > ax + aw:
                 mx = x - card_w - 14 - pad
-            if my + h > sh:
+            if my + h > ay + ah:
                 my = y - card_h - 10 - pad
-            mx = max(0, mx)
-            my = max(0, my)
+            mx, my = clamp_into_area(mx, my, w, h, ax, ay, aw, ah)
             api._glass_btn.show(mx, my)
             api._hover_btn_visible = True
             api._hover_btn_pos = (x, y)
@@ -170,7 +168,15 @@ class WebViewRenderer:
     def show_menu(self, x: int, y: int) -> bool:
         api = self._api
         try:
+            if not api.ensure_tray_menu_window():
+                log.warning("Tray menu window unavailable")
+                return False
+            try:
+                api._tray_menu_loaded_event.wait(timeout=2.0)
+            except Exception:
+                pass
             # 先让 JS 刷新状态并自适应尺寸，等待 resize_tray_menu 握手（带超时兜底）
+            api._tray_menu_target = (int(x), int(y))
             api._tray_menu_ready_event.clear()
             try:
                 api._sync_theme_to_window(api._tray_menu_window)
@@ -197,6 +203,13 @@ class WebViewRenderer:
     def show_tooltip(self, x: int, y: int, text: str) -> bool:
         api = self._api
         try:
+            if not api.ensure_tray_tooltip_window():
+                return False
+            try:
+                api._tray_tooltip_loaded_event.wait(timeout=2.0)
+            except Exception:
+                pass
+            api._tray_tooltip_target = (int(x), int(y))
             api._tooltip_layout_event.clear()
             api._sync_theme_to_window(api._tray_tooltip_window)
             if text:
@@ -221,6 +234,12 @@ class WebViewRenderer:
     def show_button(self, x: int, y: int) -> bool:
         api = self._api
         try:
+            if not api.ensure_hover_btn_window():
+                return False
+            try:
+                api._hover_btn_loaded_event.wait(timeout=2.0)
+            except Exception:
+                pass
             if not getattr(api, "_hover_btn_ready", False):
                 api._hover_btn_ready_event.wait(timeout=2.0)
             if not getattr(api, "_hover_btn_ready", False):
@@ -237,20 +256,16 @@ class WebViewRenderer:
             if not getattr(api, "_hover_btn_ready", False):
                 log.warning("Hover btn page failed to load, skip showing")
                 return False
+            api._hover_btn_target = (int(x), int(y))
             api._hover_btn_layout_event.clear()
             api._sync_theme_to_window(api._hover_btn_window)
             try:
-                api._hover_btn_window.resize(72, 28)
                 api._hover_btn_window.evaluate_js(
                     "window.__fitHoverBtn && window.__fitHoverBtn()")
             except Exception:
                 pass
             api._hover_btn_layout_event.wait(timeout=0.2)
             api._win32_show_hover_btn(x, y)
-            try:
-                api._hover_btn_window.resize(72, 28)
-            except Exception:
-                pass
             api._hover_btn_visible = True
             api._hover_btn_pos = (x, y)
             api._hover_controller.schedule(3.0)

@@ -28,6 +28,8 @@ idna==3.22
     #   httpx
 langdetect==1.0.9
     # via -r requirements.txt
+numpy==2.5.5
+    # via -r requirements.txt
 packaging==26.4
     # via
     #   pyinstaller
@@ -42,6 +44,8 @@ pillow==13.0.0
     #   pystray
 proxy-tools==0.1.0
     # via pywebview
+pybind11==3.1.0
+    # via skia-python
 pycparser==3.12
     # via cffi
 pyinstaller==6.22.3
@@ -64,9 +68,9 @@ six==1.17.0
     # via
     #   langdetect
     #   pystray
+skia-python==144.1
+    # via -r requirements.txt
 typing-extensions==4.16.0
     # via
     #   anyio
     #   pywebview
-winsdk==1.0.0b10
-    # via -r requirements.txt

@@ -6,7 +6,11 @@ HTTP / 下载 / 安装细节通过 core.update_manager 适配器或注入函数�
 """
 
 
+import json
+import os
 import threading
+import time
+from pathlib import Path
 
 from app.constants import APP_VERSION
 from app.version import is_newer_version
@@ -35,7 +39,9 @@ class UpdateService:
                  release_fetcher=None, checksum_fetcher=None,
                  allowed_url_checker=None, checksum_parser=None,
                  downloader=None, installer=None, pending_saver=None,
-                 installer_path_getter=None, proxy_getter=None, on_quit=None):
+                 installer_path_getter=None, proxy_getter=None, on_quit=None,
+                 cache_path=None, cache_ttl_seconds: float = 86400,
+                 clock=None):
         self._repo = repo
         self._version = version or APP_VERSION
         self._release_fetcher = release_fetcher
@@ -48,9 +54,70 @@ class UpdateService:
         self._installer_path_getter = installer_path_getter
         self._proxy_getter = proxy_getter
         self._on_quit = on_quit
+        self._cache_path = str(cache_path) if cache_path else None
+        self._cache_ttl_seconds = float(cache_ttl_seconds)
+        self._clock = clock or time.time
         self._state = {}
         self._remote_version = ""
         self._download_cancel_event = None
+
+    @staticmethod
+    def _cacheable_result(result: dict) -> bool:
+        if not isinstance(result, dict):
+            return False
+        if result.get("has_update"):
+            return True
+        return not result.get("error") and not result.get("message")
+
+    def _load_cached_result(self):
+        if not self._cache_path:
+            return None
+        try:
+            path = Path(self._cache_path)
+            if not path.is_file():
+                return None
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None
+            if data.get("app_version") != self._version:
+                return None
+            checked_at = float(data.get("checked_at", 0))
+            now = float(self._clock())
+            if checked_at <= 0 or now < checked_at:
+                return None
+            if now - checked_at >= self._cache_ttl_seconds:
+                return None
+            result = data.get("result")
+            if not self._cacheable_result(result):
+                return None
+            if result.get("has_update") and result.get("can_auto_update"):
+                self._state = {
+                    "download_url": result.get("download_url", ""),
+                    "version": result.get("version", ""),
+                    "sha256": result.get("sha256", ""),
+                }
+                self._remote_version = result.get("version", "")
+            return result
+        except Exception as e:
+            log.debug(f"Update cache read failed: {e}")
+            return None
+
+    def _save_cached_result(self, result: dict) -> None:
+        if not self._cache_path or not self._cacheable_result(result):
+            return
+        try:
+            path = Path(self._cache_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "app_version": self._version,
+                "checked_at": float(self._clock()),
+                "result": result,
+            }
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as e:
+            log.debug(f"Update cache write failed: {e}")
 
     def _adapters(self):
         from core import update_manager as um
@@ -74,8 +141,22 @@ class UpdateService:
             from core.proxy_manager import get_proxy_url
             self._proxy_getter = get_proxy_url
 
-    def check_update(self) -> dict:
-        """检查 GitHub 最新版本并解析安装包 + SHA-256 校验值。"""
+    def check_update(self, force: bool = False) -> dict:
+        """检查 GitHub 最新版本并解析安装包 + SHA-256 校验值。
+
+        force=False 时若存在当前版本、TTL 内的成功缓存则直接返回；
+        手动检查传 force=True 强制联网刷新。
+        """
+        if not force:
+            cached = self._load_cached_result()
+            if cached is not None:
+                log.info(f"Update check served from cache (v{cached.get('latest_version') or cached.get('version') or ''})")
+                return cached
+        result = self._check_update_remote()
+        self._save_cached_result(result)
+        return result
+
+    def _check_update_remote(self) -> dict:
         try:
             self._adapters()
             proxy = self._proxy_getter() if self._proxy_getter else None

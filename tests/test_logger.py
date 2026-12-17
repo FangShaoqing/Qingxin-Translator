@@ -100,6 +100,8 @@ def test_ocr_log_does_not_include_recognized_text(monkeypatch):
 
     before = _log_offset()
     ocr = WindowsOcr()
+    ocr.close()
+    monkeypatch.setattr(ocr, "_persistent_enabled", False)
     monkeypatch.setattr(ocr, "_available", True)
     encoded = base64.b64encode(CANARY.encode("utf-8")).decode("ascii")
     fake_run = Mock(return_value=SimpleNamespace(stdout=f"__OCR_BASE64__:{encoded}"))

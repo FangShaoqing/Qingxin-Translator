@@ -243,7 +243,7 @@ def render_button(text="翻译", card_w=56, card_h=28, radius=8,
         shadow_alpha = palette["shadow_alpha"]
     pad = 11
     W, H = card_w + pad * 2, card_h + pad * 2
-    surface = skia.Surface(W, H)
+    surface = skia.Surface.MakeRasterN32Premul(W, H)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
 
@@ -290,7 +290,7 @@ def render_tooltip(text, card_h=28, radius=8, shadow_alpha=None, shadow_blur=4,
     card_w = tw + 8 + 6 + 20 + 2  # 圆点 + 间距 + padding + 边框
     pad = 10
     W, H = card_w + pad * 2, card_h + pad * 2
-    surface = skia.Surface(W, H)
+    surface = skia.Surface.MakeRasterN32Premul(W, H)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
 
@@ -353,11 +353,19 @@ _MENU_PALETTES = {
 }
 
 # 布局常量（按 CSS padding 计算；微软雅黑 12px 行高≈15.84、10px≈13.2 已实测）
-MENU_ITEM_H = 30     # item: 7 + 15.84 + 7
-MENU_HEADER_H = 35   # header: 6 + 15.84 + 8 + 1(border) + 4(margin-bottom)
-MENU_LABEL_H = 21    # label: 4 + 13.2 + 4
+MENU_ITEM_H = 33     # item: 7*2 padding + 12.5px * 1.5 line-height (18.75)
+MENU_HEADER_H = 35   # header: 6 + 18 + 8 + 1(border) + 4(margin-bottom) - 2
+MENU_LABEL_H = 25    # label: 4*2 padding + 11px * 1.5 line-height (16.5)
 MENU_SEP_H = 9       # sep: 4 + 1 + 4
 MENU_PAD = 6         # 容器 padding（CSS .tray-menu padding: 6px）
+
+
+def _dim_color(color, alpha):
+    """Multiply color alpha by alpha (for disabled menu items)."""
+    if alpha >= 1.0:
+        return color
+    a = (color >> 24) & 0xFF
+    return skia.ColorSetA(color, int(round(a * alpha)))
 
 # 菜单图标（与 web/tray_menu.html 的 SVG 完全一致：24 viewBox、stroke 1.5）
 # value = (path d, 附加元素)；附加元素 circleCx,Cy,R / lineX1,Y1,X2,Y2
@@ -592,11 +600,11 @@ def _draw_menu_icon(canvas, icon, x, y, color):
                             x2 * scale + dx, y2 * scale + dy, paint)
 
 
-def _draw_menu_radio_check(canvas, x, y, m, checked, palette):
+def _draw_menu_radio_check(canvas, x, y, m, checked, palette, alpha=1.0):
     """radio / check 控件（14×14）——CSS .tray-menu-radio / .tray-menu-check"""
     size = 14
-    accent = palette["accent"]
-    border_strong = palette["border_strong"]
+    accent = _dim_color(palette["accent"], alpha)
+    border_strong = _dim_color(palette["border_strong"], alpha)
     if m.get("radio"):
         if checked:
             stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
@@ -614,7 +622,7 @@ def _draw_menu_radio_check(canvas, x, y, m, checked, palette):
             canvas.drawRoundRect(skia.Rect.MakeXYWH(x, y, size, size), 3, 3, fg)
             # 对勾（stroke！fill 会把三点区域填成三角块）
             check_p = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                 StrokeWidth=2, Color=palette["on_accent"])
+                                 StrokeWidth=2, Color=_dim_color(palette["on_accent"], alpha))
             path = skia.Path()
             path.moveTo(x + 3.4, y + 7.2)
             path.lineTo(x + 6.2, y + 10.0)
@@ -675,7 +683,7 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
     rows, total_h = _menu_layout(menu)
     pad = 10  # 阴影边距
     W, H = card_w + pad * 2, total_h + pad * 2
-    surface = skia.Surface(W, H)
+    surface = skia.Surface.MakeRasterN32Premul(W, H)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
 
@@ -691,8 +699,8 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
 
     tf = _typeface()
     font_title = skia.Font(tf, 12)
-    font_item = skia.Font(tf, 12)
-    font_label = skia.Font(tf, 10)
+    font_item = skia.Font(tf, 12.5)
+    font_label = skia.Font(tf, 11)
 
     sep_p = skia.Paint(AntiAlias=True, Color=palette["separator"])
 
@@ -736,33 +744,35 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
             checked = m.get("checked", False)
             is_quit = m.get("quit", False)
             is_hover = (idx == hover_idx)
+            disabled = bool(m.get("disabled", False))
+            alpha = 0.5 if disabled else 1.0
             # hover 高亮（CSS: 全宽 6..184，圆角 8px；quit 用浅红底）
             if is_hover:
-                hover_p = skia.Paint(
-                    AntiAlias=True,
-                    Color=palette["quit_hover"] if is_quit else palette["hover_bg"])
+                hcolor = palette["quit_hover"] if is_quit else palette["hover_bg"]
+                hover_p = skia.Paint(AntiAlias=True, Color=_dim_color(hcolor, alpha))
                 canvas.drawRoundRect(
                     skia.Rect.MakeXYWH(pad + 6, y0, card_w - 12, MENU_ITEM_H),
                     8, 8, hover_p)
             # 图标/控件（14×14 垂直居中）与文字 x（CSS 逐项对齐）
             if is_sub:
-                # CSS: .tray-menu-sub padding-left 20 → 控件 26..40，文字 48
+                # CSS: .tray-menu-sub padding-left 18 → 控件 24..38，文字 46+2gap
                 _draw_menu_radio_check(canvas, pad + 26,
-                                       y0 + (MENU_ITEM_H - 14) / 2, m, checked, palette)
+                                       y0 + (MENU_ITEM_H - 14) / 2, m, checked, palette,
+                                       alpha=alpha)
                 text_x = pad + 48
             elif m.get("icon"):
                 # CSS: svg 18..32，文字 40；常态弱化色，hover 强调色，quit 恒红
                 icon_color = (palette["quit"] if is_quit
                               else (palette["accent"] if is_hover else palette["text_muted"]))
                 _draw_menu_icon(canvas, m.get("icon"), pad + 18,
-                                y0 + (MENU_ITEM_H - 14) / 2, icon_color)
+                                y0 + (MENU_ITEM_H - 14) / 2, _dim_color(icon_color, alpha))
                 text_x = pad + 40
             else:
                 text_x = pad + 18
-            # 文字（CSS: 12px；常态次要文字，hover 主文字，quit 恒红）
+            # 文字（CSS: 12.5px；常态次要文字，hover 主文字，quit 恒红）
             color = (palette["quit"] if is_quit
                      else (palette["text_hover"] if is_hover else palette["text"]))
-            text_p = skia.Paint(AntiAlias=True, Color=color)
+            text_p = skia.Paint(AntiAlias=True, Color=_dim_color(color, alpha))
             metrics = font_item.getMetrics()
             asc = -metrics.fAscent
             desc = metrics.fDescent

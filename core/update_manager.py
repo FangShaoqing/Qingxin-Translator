@@ -188,43 +188,76 @@ def verify_installer(installer_path: str) -> bool:
         return False
 
 
-def fetch_latest_release(repo: str = UPDATE_REPO, proxy=None, timeout: float = 10.0) -> dict:
-    """从 GitHub Releases API 获取最新 release 信息（适配器方法，供 UpdateService 调用）。"""
+_UPDATE_CLIENT = None
+_UPDATE_CLIENT_KEY = None
+_UPDATE_CLIENT_LOCK = threading.Lock()
+
+
+def _get_update_client(proxy=None, timeout: float = 10.0):
+    """复用更新检查 HTTP 客户端（按 proxy/timeout 缓存，减少重复 TLS 连接）。"""
+    global _UPDATE_CLIENT, _UPDATE_CLIENT_KEY
     import httpx
 
-    with httpx.Client(timeout=timeout, proxy=proxy) as client:
-        resp = client.get(
-            f"https://api.github.com/repos/{repo}/releases/latest",
-            headers={"Accept": "application/vnd.github.v3+json"},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data if isinstance(data, dict) else {}
+    key = (proxy, float(timeout))
+    with _UPDATE_CLIENT_LOCK:
+        if (_UPDATE_CLIENT is None or _UPDATE_CLIENT.is_closed
+                or _UPDATE_CLIENT_KEY != key):
+            if _UPDATE_CLIENT is not None and not _UPDATE_CLIENT.is_closed:
+                try:
+                    _UPDATE_CLIENT.close()
+                except Exception:
+                    pass
+            _UPDATE_CLIENT = httpx.Client(timeout=timeout, proxy=proxy)
+            _UPDATE_CLIENT_KEY = key
+        return _UPDATE_CLIENT
+
+
+def close_update_http_client() -> None:
+    """关闭复用的更新检查 HTTP 客户端（退出应用时调用）。"""
+    global _UPDATE_CLIENT, _UPDATE_CLIENT_KEY
+    with _UPDATE_CLIENT_LOCK:
+        if _UPDATE_CLIENT is not None and not _UPDATE_CLIENT.is_closed:
+            try:
+                _UPDATE_CLIENT.close()
+            except Exception:
+                pass
+        _UPDATE_CLIENT = None
+        _UPDATE_CLIENT_KEY = None
+
+
+def fetch_latest_release(repo: str = UPDATE_REPO, proxy=None, timeout: float = 10.0) -> dict:
+    """从 GitHub Releases API 获取最新 release 信息（适配器方法，供 UpdateService 调用）。"""
+    client = _get_update_client(proxy=proxy, timeout=timeout)
+    resp = client.get(
+        f"https://api.github.com/repos/{repo}/releases/latest",
+        headers={"Accept": "application/vnd.github.v3+json"},
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return data if isinstance(data, dict) else {}
 
 
 def fetch_checksum_text(url: str, proxy=None, timeout: float = 10.0) -> str:
     """下载并校验来源后的校验文件文本（仅允许 GitHub 域名，大小上限 1MB）"""
-    import httpx
-
     if not is_allowed_download_url(url, initial=True):
         raise ValueError("校验文件地址不在 GitHub Release 白名单内")
 
     current = url
-    with httpx.Client(timeout=timeout, proxy=proxy) as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            resp = client.get(current, follow_redirects=False)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("location", "")
-                if not location:
-                    raise IOError("checksum redirect without location")
-                current = urljoin(current, location)
-                if not is_allowed_download_url(current, initial=False):
-                    raise ValueError("校验文件重定向目标不在白名单内")
-                continue
-            resp.raise_for_status()
-            if len(resp.content) > 1024 * 1024:
-                raise ValueError("校验文件过大")
-            return resp.text
+    client = _get_update_client(proxy=proxy, timeout=timeout)
+    for _ in range(MAX_REDIRECTS + 1):
+        resp = client.get(current, follow_redirects=False)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("location", "")
+            if not location:
+                raise IOError("checksum redirect without location")
+            current = urljoin(current, location)
+            if not is_allowed_download_url(current, initial=False):
+                raise ValueError("校验文件重定向目标不在白名单内")
+            continue
+        resp.raise_for_status()
+        if len(resp.content) > 1024 * 1024:
+            raise ValueError("校验文件过大")
+        return resp.text
     raise IOError("too many redirects while fetching checksum")
 
 

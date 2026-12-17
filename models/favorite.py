@@ -217,6 +217,17 @@ class Favorite(BaseModel):
     def get_count(cls) -> int:
         """获取收藏总数"""
         return cls.select().count()
+
+    @classmethod
+    def count_by_group(cls) -> dict:
+        """一次聚合查询返回 {group_id: 收藏数量}，避免逐分组 COUNT。"""
+        from peewee import fn
+        rows = (
+            cls.select(cls.group, fn.COUNT(cls.id))
+            .group_by(cls.group)
+            .tuples()
+        )
+        return {group_id: int(count) for group_id, count in rows}
     
     def to_dict(self) -> dict:
         """转换为字典"""

@@ -7,9 +7,31 @@ from unittest.mock import Mock, patch
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core.ocr import WindowsOcr, normalize_ocr_text, _prepare_ocr_candidates
+
+
+@pytest.fixture(autouse=True)
+def _disable_persistent_worker(monkeypatch):
+    ocr = WindowsOcr()
+    ocr.close()
+    monkeypatch.setattr(ocr, "_persistent_enabled", False)
+    yield
+    ocr.close()
+
+
+def _non_blank_png(width=200, height=50):
+    import io
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, width - 10, height - 10], fill=(0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 class TestWindowsOcr:
@@ -133,11 +155,6 @@ class TestWindowsOcr:
         assert _prepare_ocr_candidates(b"") == []
 
     def test_ocr_retries_original_candidate_when_enhanced_empty(self):
-        import io
-        from PIL import Image
-        img = Image.new("RGB", (200, 50), (245, 245, 245))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
         ocr = WindowsOcr()
         ocr._available = True
         calls = []
@@ -149,9 +166,146 @@ class TestWindowsOcr:
             return "text", "识别成功"
 
         with patch.object(ocr, '_recognize_once', side_effect=fake_recognize):
-            result = ocr.ocr_image(buf.getvalue())
+            result = ocr.ocr_image(_non_blank_png())
         assert result == "识别成功"
         assert len(calls) == 2
+
+    def test_blank_image_skips_ocr(self):
+        import io
+        from PIL import Image
+        img = Image.new("RGB", (200, 50), (245, 245, 245))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        ocr = WindowsOcr()
+        ocr._available = True
+        with patch.object(ocr, '_recognize_once') as mocked:
+            assert ocr.ocr_image(buf.getvalue()) == ""
+        mocked.assert_not_called()
+
+    def test_persistent_worker_recognizes_via_server(self, monkeypatch):
+        import base64
+        text = "你好世界"
+        b64 = base64.b64encode(text.encode("utf-8")).decode()
+
+        class FakeStdin:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+
+            def flush(self):
+                pass
+
+        class FakePopen:
+            calls = []
+
+            def __init__(self, cmd, **kwargs):
+                FakePopen.calls.append((cmd, kwargs))
+                self.cmd = cmd
+                self.stdin = FakeStdin()
+                self.stdout = ["__OCR_READY__", f"__OCR_BASE64__:{b64}"]
+                self.returncode = None
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.returncode = 0
+                return 0
+
+            def kill(self):
+                self.returncode = -9
+
+        monkeypatch.setattr("core.ocr.subprocess.Popen", FakePopen)
+        ocr = WindowsOcr()
+        ocr._available = True
+        ocr._persistent_enabled = True
+        draw_png = _non_blank_png()
+        result = ocr.ocr_image(draw_png)
+        assert result == text
+        assert "-Server" in FakePopen.calls[0][0]
+        assert FakePopen.calls[0][1].get("creationflags") is not None
+
+    def test_worker_crash_falls_back_to_oneshot(self, monkeypatch):
+        class FakeStdin:
+            def write(self, data):
+                pass
+
+            def flush(self):
+                pass
+
+        class FakePopen:
+            def __init__(self, cmd, **kwargs):
+                self.stdin = FakeStdin()
+                self.stdout = ["__OCR_READY__"]  # EOF immediately after ready
+                self.returncode = None
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.returncode = 0
+                return 0
+
+            def kill(self):
+                pass
+
+        monkeypatch.setattr("core.ocr.subprocess.Popen", FakePopen)
+        ocr = WindowsOcr()
+        ocr._available = True
+        ocr._persistent_enabled = True
+        with patch.object(ocr, "_recognize_once", return_value=("text", "回退成功")) as fallback:
+            status, value = ocr._recognize_with_fallback(_non_blank_png())
+        assert (status, value) == ("text", "回退成功")
+        fallback.assert_called_once()
+
+    def test_worker_timeout_falls_back_to_oneshot(self, monkeypatch):
+        class FakeStdin:
+            def write(self, data):
+                pass
+
+            def flush(self):
+                pass
+
+        class FakePopen:
+            def __init__(self, cmd, **kwargs):
+                self.stdin = FakeStdin()
+                self.stdout = ["__OCR_READY__"]
+                self.returncode = None
+
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                self.returncode = 0
+                return 0
+
+            def kill(self):
+                self.returncode = -9
+
+        monkeypatch.setattr("core.ocr.subprocess.Popen", FakePopen)
+        ocr = WindowsOcr()
+        ocr._available = True
+        ocr._persistent_enabled = True
+        ocr._worker_request_timeout = 0.05
+        with patch.object(ocr, "_recognize_once", return_value=("text", "超时回退")) as fallback:
+            status, value = ocr._recognize_with_fallback(_non_blank_png())
+        assert (status, value) == ("text", "超时回退")
+        fallback.assert_called_once()
+
+    def test_worker_start_failure_falls_back_to_oneshot(self, monkeypatch):
+        def boom(*args, **kwargs):
+            raise OSError("no powershell")
+
+        monkeypatch.setattr("core.ocr.subprocess.Popen", boom)
+        ocr = WindowsOcr()
+        ocr._available = True
+        ocr._persistent_enabled = True
+        with patch.object(ocr, "_recognize_once", return_value=("text", "启动回退")) as fallback:
+            status, value = ocr._recognize_with_fallback(_non_blank_png())
+        assert (status, value) == ("text", "启动回退")
+        fallback.assert_called_once()
 
 
 class TestNormalizeOcrText:

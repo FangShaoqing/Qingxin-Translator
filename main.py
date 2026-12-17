@@ -3,6 +3,13 @@ Qingxin Translator - Main Entry Point (pywebview)
 青欣翻译 - 程序入口
 """
 
+import os
+
+# 防御性限制数值库线程池：若开发环境或未来依赖间接导入 numpy，避免 OpenBLAS
+# 默认线程池额外提交约 380MB 私有内存（打包版已通过 Skia raster surface 去除 numpy）。
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 import sys
 import threading
 from pathlib import Path
@@ -30,12 +37,12 @@ from core.logger import log, redact_text
 
 
 def _verify_packaged_components():
-    """打包版启动时校验关键组件完整性（skia/numpy）。
+    """打包版启动时校验关键组件完整性（skia）。
 
-    背景：v0.3.3 起 Skia 自绘窗口依赖 skia.pyd + numpy（39 个原生文件）。
-    应用内更新/手动安装若被中断（复制到一半），会出现主程序已更新但
-    numpy 组件缺失 → 玻璃菜单/按钮/tooltip 全部渲染失败。这里在启动早期
-    检测并弹窗提示用户重新安装（v0.3.5 新增）。
+    背景：v0.3.3 起 Skia 自绘窗口依赖 skia.pyd；应用内更新/手动安装若被中断
+    （复制到一半），会出现主程序已更新但 Skia 组件缺失 → 玻璃菜单/按钮/tooltip
+    全部渲染失败。这里在启动早期检测并弹窗提示用户重新安装（v0.3.5 新增）。
+    v0.3.17 起玻璃渲染改用 Skia raster surface，不再依赖 numpy。
     """
     try:
         if not getattr(sys, 'frozen', False):
@@ -44,10 +51,6 @@ def _verify_packaged_components():
         missing = []
         if not (internal / "skia.cp314-win_amd64.pyd").exists():
             missing.append("Skia 渲染组件")
-        numpy_core = internal / "numpy" / "_core"
-        if not numpy_core.is_dir() or not any(
-                numpy_core.glob("*_multiarray_umath*")):
-            missing.append("numpy 计算组件")
         if missing:
             log.warning(f"Packaged components MISSING: {missing} "
                         f"(install incomplete at {internal})")
@@ -68,11 +71,11 @@ def _verify_packaged_components():
 import webview
 from api import api
 from app.config import config
-from app.constants import APP_NAME, APP_VERSION
+from app.constants import APP_NAME, APP_VERSION, DATA_DIR
 from models.database import init_db, close_db
 from core.translator import translator_manager
 from core.llm_translator import llm_translator
-from ui.windows.aux_lifecycle import configure_aux_window
+from ui.windows.aux_factory import AuxWindowFactory
 
 # 窗口可见状态追踪
 _window_visible = True
@@ -80,6 +83,266 @@ _real_quit = False
 
 # 主窗口引用（供后台线程使用主线程操作）
 _main_window = None
+
+# ---------- Main window motion (fade + content expand/collapse) ----------
+_MAIN_FADE_OUT_MS = 150
+_MAIN_FADE_IN_MS = 190
+_main_anim_lock = threading.Lock()
+_main_anim_token = 0
+
+
+def _main_anim_new_token():
+    global _main_anim_token
+    with _main_anim_lock:
+        _main_anim_token += 1
+        return _main_anim_token
+
+
+def _main_anim_is_current(token):
+    with _main_anim_lock:
+        return token == _main_anim_token
+
+
+def _set_main_anim_passthrough(active):
+    """Let programmatic minimize/restore/close bypass the WndProc animation hook."""
+    try:
+        from api import api as api_instance
+        api_instance._main_anim_passthrough = bool(active)
+    except Exception:
+        pass
+
+
+def _resolve_main_window(window=None):
+    if window is not None:
+        return window
+    try:
+        from api import api as api_instance
+        win = getattr(api_instance, "_window", None)
+        if win is not None:
+            return win
+    except Exception:
+        pass
+    try:
+        return webview.windows[0] if webview.windows else None
+    except Exception:
+        return None
+
+
+def _main_window_hwnd(window=None):
+    try:
+        from ui.windows.win32 import get_native_hwnd
+        hwnd = get_native_hwnd(window or _resolve_main_window())
+        if hwnd:
+            return hwnd
+    except Exception:
+        pass
+    try:
+        return _find_window_hwnd()
+    except Exception:
+        return 0
+
+
+def _eval_main_js(window, script):
+    win = window or _resolve_main_window()
+    if win is None:
+        return
+    try:
+        win.evaluate_js(script)
+    except Exception as e:
+        log.debug(f"Main window JS failed: {e}")
+
+
+def _prepare_main_fade_in(window=None):
+    """Start a new transition generation and make the window transparent."""
+    token = _main_anim_new_token()
+    hwnd = _main_window_hwnd(window)
+    if hwnd:
+        try:
+            from ui.windows.win32 import set_window_alpha
+            set_window_alpha(hwnd, 0)
+        except Exception as e:
+            log.debug(f"Prepare main fade-in failed: {e}")
+    return token, hwnd
+
+
+def _finish_main_fade_in(window=None, token=None, hwnd=None, play_js=True):
+    win = _resolve_main_window(window)
+    if token is None:
+        return
+    if hwnd is None:
+        hwnd = _main_window_hwnd(win)
+
+    def _worker():
+        try:
+            if play_js:
+                _eval_main_js(win, "window.__qxWindowEnter && window.__qxWindowEnter()")
+            if hwnd and _main_anim_is_current(token):
+                from ui.windows.window_animation import fade_window_alpha
+                ok = fade_window_alpha(
+                    hwnd, 0, 255, _MAIN_FADE_IN_MS, easing="out",
+                    cancelled=lambda: not _main_anim_is_current(token))
+                if ok and _main_anim_is_current(token):
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+        except Exception as e:
+            log.debug(f"Main fade-in failed: {e}")
+            try:
+                if hwnd:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True, name="MainWindowFadeIn").start()
+
+
+def _programmatic_show(window):
+    _set_main_anim_passthrough(True)
+    try:
+        window.show()
+        window.restore()
+    finally:
+        _set_main_anim_passthrough(False)
+
+
+def _animate_main_window_minimize(window=None):
+    """Play exit motion, fade out, then minimize to the taskbar."""
+    win = _resolve_main_window(window)
+    if win is None:
+        return False
+    token = _main_anim_new_token()
+    hwnd = _main_window_hwnd(win)
+
+    def _worker():
+        global _window_visible
+        try:
+            _eval_main_js(win, "window.__qxWindowExit && window.__qxWindowExit()")
+            ok = True
+            if hwnd:
+                from ui.windows.window_animation import fade_window_alpha
+                ok = fade_window_alpha(
+                    hwnd, 255, 0, _MAIN_FADE_OUT_MS, easing="in",
+                    cancelled=lambda: not _main_anim_is_current(token))
+            if not ok or not _main_anim_is_current(token):
+                return
+            _set_main_anim_passthrough(True)
+            try:
+                win.minimize()
+            finally:
+                _set_main_anim_passthrough(False)
+            _window_visible = False
+            if hwnd:
+                try:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+                except Exception:
+                    pass
+        except Exception as e:
+            log.debug(f"Main minimize animation failed: {e}")
+            _set_main_anim_passthrough(True)
+            try:
+                win.minimize()
+            except Exception:
+                pass
+            finally:
+                _set_main_anim_passthrough(False)
+            if hwnd:
+                try:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_worker, daemon=True, name="MainWindowMinimize").start()
+    return True
+
+
+def _animate_main_window_hide(window=None, on_hidden=None):
+    """Play exit motion, fade out, then hide to the system tray."""
+    win = _resolve_main_window(window)
+    if win is None:
+        return False
+    token = _main_anim_new_token()
+    hwnd = _main_window_hwnd(win)
+
+    def _worker():
+        global _window_visible
+        try:
+            _eval_main_js(win, "window.__qxWindowExit && window.__qxWindowExit()")
+            ok = True
+            if hwnd:
+                from ui.windows.window_animation import fade_window_alpha
+                ok = fade_window_alpha(
+                    hwnd, 255, 0, _MAIN_FADE_OUT_MS, easing="in",
+                    cancelled=lambda: not _main_anim_is_current(token))
+            if not ok or not _main_anim_is_current(token):
+                return
+            _set_main_anim_passthrough(True)
+            try:
+                win.hide()
+            finally:
+                _set_main_anim_passthrough(False)
+            _window_visible = False
+            if hwnd:
+                try:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+                except Exception:
+                    pass
+            if on_hidden:
+                try:
+                    on_hidden()
+                except Exception:
+                    pass
+        except Exception as e:
+            log.debug(f"Main hide animation failed: {e}")
+            try:
+                win.hide()
+            except Exception:
+                pass
+            _window_visible = False
+            if hwnd:
+                try:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_worker, daemon=True, name="MainWindowHide").start()
+    return True
+
+
+def _animate_main_window_restore(window=None):
+    """Animated restore for OS-driven taskbar clicks (WM_SYSCOMMAND SC_RESTORE)."""
+    win = _resolve_main_window(window)
+    if win is None:
+        return False
+    token, hwnd = _prepare_main_fade_in(win)
+
+    def _worker():
+        global _window_visible
+        try:
+            _programmatic_show(win)
+            _window_visible = True
+            if hwnd:
+                try:
+                    import ctypes
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+            _finish_main_fade_in(win, token, hwnd)
+        except Exception as e:
+            log.debug(f"Main restore animation failed: {e}")
+            _set_main_anim_passthrough(False)
+            if hwnd:
+                try:
+                    from ui.windows.win32 import clear_window_alpha
+                    clear_window_alpha(hwnd)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_worker, daemon=True, name="MainWindowRestore").start()
+    return True
 
 
 def setup_app():
@@ -114,7 +377,7 @@ def setup_app():
             history_service=history_service,
             translation_service=TranslationService(
                 config_store=config,
-                history_sink=history_service.add,
+                history_sink=history_service.add_async,
                 auto_copy=api._auto_copy_result,
             ),
             settings_service=SettingsService(
@@ -128,7 +391,10 @@ def setup_app():
                 init_db=init_db,
                 reload_config=config.load,
             ),
-            update_service=UpdateService(on_quit=api._quit_for_update),
+            update_service=UpdateService(
+                on_quit=api._quit_for_update,
+                cache_path=DATA_DIR / "update_check_cache.json",
+            ),
         )
         log.info("Services composed and injected into Api")
     except Exception as e:
@@ -178,11 +444,43 @@ def cleanup_app():
         llm_translator.close()
     except Exception as e:
         log.warning(f"Failed to close LLM translator: {e}")
-    
-    # 关闭数据库
+
+    # 关闭 OCR 常驻 PowerShell 会话
+    try:
+        from core.ocr import ocr_engine
+        ocr_engine.close()
+    except Exception as e:
+        log.warning(f"Failed to close OCR worker: {e}")
+
+    # 关闭更新检查复用 HTTP 客户端
+    try:
+        from core.update_manager import close_update_http_client
+        close_update_http_client()
+    except Exception as e:
+        log.debug(f"Failed to close update HTTP client: {e}")
+
+    # 等待后台历史写入完成后关闭数据库
+    try:
+        from api import api as api_instance
+        api_instance.flush_pending_history(timeout=2.0)
+    except Exception as e:
+        log.debug(f"Flush pending history failed: {e}")
     close_db()
     
     log.info(f"{APP_NAME} exited")
+
+
+def _choose_webview_http_port(default_port: int = 42001) -> int:
+    """选择本地静态资源服务端口：优先稳定端口，冲突时退回随机空闲端口。"""
+    import socket
+    for port in (default_port, 0):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", port))
+                return int(sock.getsockname()[1])
+        except OSError:
+            continue
+    return 0
 
 
 def _find_window_hwnd():
@@ -212,20 +510,42 @@ def _find_window_hwnd():
 
 
 def _save_window_position(window) -> None:
-    """保存主窗口位置和大小到配置（下次启动恢复）"""
+    """保存主窗口位置和大小到配置（下次启动恢复）
+
+    坐标保存为 Win32 物理像素（虚拟桌面），以兼容不同 DPI 的多显示器：
+    pywebview 的 window.x/y 是按当前屏缩放后的逻辑坐标，在跨屏恢复时会落到错误位置。
+    """
     try:
-        x = window.x
-        y = window.y
-        w = window.width
-        h = window.height
-        if x is None or y is None:
-            return
-        # 避免保存屏幕外位置（窗口可能被拖出屏幕边界）
         import ctypes
         user32 = ctypes.windll.user32
-        screen_w = user32.GetSystemMetrics(0)
-        screen_h = user32.GetSystemMetrics(1)
-        if x < -50 or y < -50 or x > screen_w or y > screen_h:
+        w = window.width
+        h = window.height
+        x = y = None
+        try:
+            handle = window.native.Handle
+            hwnd = handle.ToInt64() if hasattr(handle, "ToInt64") else int(handle)
+            if hwnd:
+                class RECT(ctypes.Structure):
+                    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+                rect = RECT()
+                if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    x, y = int(rect.left), int(rect.top)
+        except Exception:
+            pass
+        if x is None or y is None:
+            x, y = window.x, window.y
+        if x is None or y is None:
+            return
+        vx = int(user32.GetSystemMetrics(76))
+        vy = int(user32.GetSystemMetrics(77))
+        vw = int(user32.GetSystemMetrics(78))
+        vh = int(user32.GetSystemMetrics(79))
+        if vw <= 0 or vh <= 0:
+            vx, vy = 0, 0
+            vw, vh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+        # 避免保存在虚拟桌面外或几乎完全离屏的位置
+        if x < vx - 80 or y < vy - 80 or x > vx + vw - 80 or y > vy + vh - 80:
             return
         config.update({
             "window_x": int(x),
@@ -271,11 +591,11 @@ def _toggle_window():
         if is_hidden:
             # ---- 显示窗口 ----
             log.info("Toggle: showing window...")
-            
+            anim_token, anim_hwnd = _prepare_main_fade_in(window)
+
             # pywebview 方法
             try:
-                window.show()
-                window.restore()
+                _programmatic_show(window)
             except Exception:
                 pass
             
@@ -388,29 +708,32 @@ def _toggle_window():
             except Exception:
                 pass
             
+            _finish_main_fade_in(window, anim_token, anim_hwnd)
             _window_visible = True
-        
+
         else:
             # ---- 隐藏窗口 ----
             log.info("Toggle: hiding window to tray...")
-            
+
             # 保存窗口位置（下次启动恢复）
             _save_window_position(window)
-            
+
             minimize_to_tray = config.get("minimize_to_tray", True)
             if minimize_to_tray:
-                try:
-                    window.hide()
-                except Exception:
-                    pass
+                if not _animate_main_window_hide(window):
+                    try:
+                        window.hide()
+                    except Exception:
+                        pass
                 _window_visible = False
                 log.info("Window hidden to system tray")
             else:
                 # 不启用托盘时最小化窗口
-                try:
-                    window.minimize()
-                except Exception:
-                    pass
+                if not _animate_main_window_minimize(window):
+                    try:
+                        window.minimize()
+                    except Exception:
+                        pass
                 _window_visible = False
                 log.info("Window minimized")
     
@@ -431,10 +754,11 @@ def _show_window():
             return
         
         log.info("Showing window from tray...")
-        window.show()
-        window.restore()
+        anim_token, anim_hwnd = _prepare_main_fade_in(window)
+        _programmatic_show(window)
         _window_visible = True
         _force_window_foreground()
+        _finish_main_fade_in(window, anim_token, anim_hwnd)
         log.info("Window shown and restored")
     except Exception as e:
         log.error(f"Show window error: {e}")
@@ -758,7 +1082,11 @@ def _on_closing(window):
     minimize_to_tray = config.get("minimize_to_tray", True)
     if minimize_to_tray:
         log.info("Closing: minimize to tray instead of quit")
-        window.hide()
+        if not _animate_main_window_hide(window):
+            try:
+                window.hide()
+            except Exception:
+                pass
         _window_visible = False
         return False  # 阻止默认关闭行为
     
@@ -797,9 +1125,12 @@ def _acquire_single_instance() -> bool:
                 user32 = _c.windll.user32
                 hwnd = user32.FindWindowW(None, APP_NAME)
                 if hwnd:
-                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                    user32.ShowWindow(hwnd, 5)  # SW_SHOW
-                    user32.SetForegroundWindow(hwnd)
+                    # 优先通知已有实例走统一的展开动画（WM_USER+13）
+                    posted = user32.PostMessageW(hwnd, 0x0400 + 13, 0, 0)
+                    if not posted:
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                        user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                        user32.SetForegroundWindow(hwnd)
                     log.info("Existing instance found, its window activated; new instance exits")
                 else:
                     log.info("Existing instance found (window not found); new instance exits")
@@ -855,6 +1186,9 @@ def main():
         x=-10000,  # 屏幕外创建，加载完成后再显示（避免启动闪烁）
         y=-10000,
         background_color="#FFFFFF",
+        # 禁用 pywebview 的 DWM 1px 玻璃边框/阴影 hack：Windows 11 下会在
+        # 圆角 WebView 内容的四个角渲染出深色小角（浅色背景尤其明显）
+        shadow=False,
         js_api=api
     )
     
@@ -868,12 +1202,29 @@ def main():
             win_w = window.width
             win_h = window.height
 
-            # 优先恢复上次保存的位置
+            # 优先恢复上次保存的位置（物理像素，支持多显示器/不同 DPI/负坐标）
             if saved_x is not None and saved_y is not None:
-                # 确保位置在屏幕内（防止显示器变更后窗口跑到屏幕外）
-                sx = max(0, min(int(saved_x), screen_w - 100))
-                sy = max(0, min(int(saved_y), screen_h - 100))
-                window.move(sx, sy)
+                vx = int(user32.GetSystemMetrics(76))
+                vy = int(user32.GetSystemMetrics(77))
+                vw = int(user32.GetSystemMetrics(78))
+                vh = int(user32.GetSystemMetrics(79))
+                if vw <= 0 or vh <= 0:
+                    vx, vy = 0, 0
+                    vw, vh = screen_w, screen_h
+                sx = max(vx, min(int(saved_x), vx + vw - 100))
+                sy = max(vy, min(int(saved_y), vy + vh - 100))
+                moved = False
+                try:
+                    handle = window.native.Handle
+                    hwnd = handle.ToInt64() if hasattr(handle, "ToInt64") else int(handle)
+                    if hwnd:
+                        moved = bool(user32.SetWindowPos(
+                            hwnd, None, sx, sy, 0, 0,
+                            0x0001 | 0x0004 | 0x0010))  # NOSIZE | NOZORDER | NOACTIVATE
+                except Exception:
+                    moved = False
+                if not moved:
+                    window.move(sx, sy)
                 log.info(f"Main window restored to ({sx}, {sy})")
             else:
                 # 无保存位置：屏幕居中
@@ -881,171 +1232,46 @@ def main():
                 cy = max(0, (screen_h - win_h) // 2)
                 window.move(cx, cy)
                 log.info(f"Main window moved to center ({cx}, {cy})")
+
+            # 请求 DWM 原生圆角：与 shadow=False 配合，四角真正透明裁圆，
+            # 不带浅色/深色壁纸上的方角或 DWM 深色边框
+            try:
+                from ui.windows.win32 import get_native_hwnd, set_round_corners, ensure_minimize_box
+                main_hwnd = get_native_hwnd(window) or _find_window_hwnd()
+                set_round_corners(main_hwnd)
+                # 无边框 Form 默认缺少 WS_MINIMIZEBOX，任务栏点击不会最小化
+                ensure_minimize_box(main_hwnd)
+            except Exception as e:
+                log.debug(f"Apply main rounded corners failed: {e}")
+
+            # 页面加载早期 JS 可能已调用 api.resize（记录逻辑尺寸）；定位后按
+            # 目标屏 DPI 应用一次，避免沿用屏幕外初始化位置的 DPI 或尺寸
+            try:
+                api.apply_main_resize()
+            except Exception as e:
+                log.debug(f"Apply main resize after positioning failed: {e}")
+
+            # 显式显示并置于前台：窗口此前在 (-10000,-10000) 创建，确保移动到
+            # 可见位置后不会只剩任务栏图标
+            anim_token, anim_hwnd = _prepare_main_fade_in(window)
+            try:
+                _programmatic_show(window)
+            except Exception as e:
+                log.debug(f"Show main window after positioning failed: {e}")
+            _force_window_foreground()
+            _finish_main_fade_in(window, anim_token, anim_hwnd)
         except Exception as e:
             log.debug(f"Position window failed: {e}")
     window.events.loaded += _on_main_loaded
     
     # 设置窗口引用
     api.set_window(window)
-    
-    # 创建划词翻译气泡窗口（无边框、置顶、白色无边框极简样式）
-    # 注意：不用 hidden=True——hidden 窗口的 WebView2 可能不渲染页面（气泡是空窗口）
-    # 注意：不用 transparent=True——WebView2+WinForms 的真透明不可靠（渲染成黑底）
-    # 改为创建在屏幕外（-10000,-10000），页面正常加载，显示时再移到鼠标位置
-    try:
-        bubble = webview.create_window(
-            title="QingxinBubble",
-            url=str(ROOT_DIR / "web" / "bubble.html") + "?v=4",  # 版本号强制刷新 WebView2 缓存
-            width=120,       # 初始小尺寸，避免显示时闪大气泡（JS 会自适应修正）
-            height=60,
-            min_size=(1, 1),   # 关键：取消默认最小尺寸(200x100)限制，否则内容自适应缩小时被钳制
-            frameless=True,
-            on_top=True,
-            draggable=False,    # 禁用 pywebview 内置拖动（避免误调 window.move(None) 报错）
-            easy_drag=False,    # 禁用全局拖动（默认 True，会导致按住气泡被拖动）
-            text_select=True,   # 允许选中气泡内的文本（默认 False 禁选）
-            x=-10000,       # 初始位置在屏幕外，用户不可见但页面正常加载
-            y=-10000,
-            background_color="#FFFFFF",
-            js_api=api
-        )
-        api.set_bubble_window(bubble)
-        configure_aux_window(bubble, "QingxinBubble",
-                              is_active=lambda: api._bubble_visible)
 
-        # 气泡窗口禁止关闭，只能隐藏（避免引用失效）；退出时允许关闭
-        def _on_bubble_closing():
-            global _real_quit
-            if _real_quit:
-                log.info("Bubble closing allowed (real quit)")
-                return True
-            log.info("Bubble closing requested, hiding instead")
-            try:
-                bubble.hide()
-            except Exception:
-                pass
-            return False
-        bubble.events.closing += _on_bubble_closing
-        log.info("Bubble window created (hidden)")
-    except Exception as e:
-        log.warning(f"Failed to create bubble window: {e}")
-    
-    # 创建自定义托盘菜单窗口（独立小窗口：主窗口隐藏到托盘时菜单仍可见）
-    # 注意：与气泡相同——不用 hidden=True（WebView2 不渲染），屏幕外创建；min_size=(1,1) 防钳制
-    try:
-        tray_menu_win = webview.create_window(
-            title="QingxinTrayMenu",
-            url=str(ROOT_DIR / "web" / "tray_menu.html") + "?v=1",  # 版本号强制刷新 WebView2 缓存
-            width=210,
-            height=400,  # 初始高度留足余量（菜单全部项约 350px，防 JS 测量前内容被裁）
-            min_size=(1, 1),
-            frameless=True,
-            on_top=True,
-            draggable=False,
-            easy_drag=False,
-            text_select=False,
-            x=-10000,
-            y=-10000,
-            background_color="#FFFFFF",
-            js_api=api
-        )
-        api.set_tray_menu_window(tray_menu_win)
-        configure_aux_window(tray_menu_win, "QingxinTrayMenu")
+    # 辅助窗口（气泡/托盘菜单/托盘 tooltip/悬浮按钮）按需惰性创建：
+    # 100% DPI 下托盘卡片走 Skia 自绘，无需为它们常驻 WebView2 进程
+    api.set_aux_window_factory(AuxWindowFactory(
+        api, ROOT_DIR, is_real_quit=lambda: _real_quit))
 
-        # 菜单窗口禁止关闭，只能隐藏（避免引用失效）；退出时允许关闭
-        def _on_tray_menu_closing():
-            global _real_quit
-            if _real_quit:
-                log.info("Tray menu closing allowed (real quit)")
-                return True
-            log.info("Tray menu closing requested, hiding instead")
-            try:
-                tray_menu_win.hide()
-            except Exception:
-                pass
-            return False
-        tray_menu_win.events.closing += _on_tray_menu_closing
-        log.info("Tray menu window created (hidden)")
-    except Exception as e:
-        log.warning(f"Failed to create tray menu window: {e}")
-    
-    # 创建自定义托盘 tooltip 窗口（应用风格小卡片，替代 Windows 原生气泡）
-    try:
-        tooltip_win = webview.create_window(
-            title="QingxinTooltip",
-            url=str(ROOT_DIR / "web" / "tray_tooltip.html") + "?v=" + str(int(__import__('time').time())),
-            width=160,
-            height=32,
-            min_size=(1, 1),
-            frameless=True,
-            on_top=True,
-            draggable=False,
-            easy_drag=False,
-            text_select=False,
-            x=-10000,
-            y=-10000,
-            background_color="#FFFFFF",  # 四角颜色由页面 body 深色控制（与深色桌面融合）
-            js_api=api
-        )
-        api.set_tray_tooltip_window(tooltip_win)
-        configure_aux_window(tooltip_win, "QingxinTooltip",
-                              is_active=lambda: api._tray_tooltip_visible)
-
-        def _on_tooltip_closing():
-            global _real_quit
-            if _real_quit:
-                return True
-            try:
-                tooltip_win.hide()
-            except Exception:
-                pass
-            return False
-        tooltip_win.events.closing += _on_tooltip_closing
-        log.info("Tray tooltip window created (hidden)")
-    except Exception as e:
-        log.warning(f"Failed to create tray tooltip window: {e}")
-    
-    # 创建选区悬浮翻译按钮窗口（拖选文本后出现在选区旁，点击即翻译）
-    try:
-        hover_btn_win = webview.create_window(
-            title="QingxinHoverBtn",
-            url=str(ROOT_DIR / "web" / "hover_button.html") + "?v=" + str(int(__import__('time').time())),
-            width=72,
-            height=28,
-            min_size=(1, 1),
-            frameless=True,
-            on_top=True,
-            draggable=False,
-            easy_drag=False,
-            text_select=False,
-            x=-10000,
-            y=-10000,
-            background_color="#FFFFFF",
-            js_api=api
-        )
-        api.set_hover_btn_window(hover_btn_win)
-        # 页面加载完成标记（显示前等待，避免首次显示空白）
-        def _on_hover_btn_loaded():
-            api._hover_btn_ready = True
-            api._hover_btn_ready_event.set()
-        hover_btn_win.events.loaded += _on_hover_btn_loaded
-        configure_aux_window(hover_btn_win, "QingxinHoverBtn",
-                              is_active=lambda: api._hover_btn_visible)
-
-        def _on_hover_btn_closing():
-            global _real_quit
-            if _real_quit:
-                return True
-            try:
-                hover_btn_win.hide()
-            except Exception:
-                pass
-            return False
-        hover_btn_win.events.closing += _on_hover_btn_closing
-        log.info("Hover button window created (hidden)")
-    except Exception as e:
-        log.warning(f"Failed to create hover button window: {e}")
-    
     # 注册窗口关闭事件（处理 Alt+F4 等 OS 级关闭）
     window.events.closing += _on_closing
     
@@ -1064,17 +1290,9 @@ def main():
         except Exception as e:
             log.warning(f"Main window DPI follow failed: {e}")
         
-        # 悬浮按钮 UI 线程桥：worker 探测成功后 PostMessage 到主窗口，
-        # 子类化 WndProc 在 UI 线程创建 glass（ULW 内容合成要求 UI 线程）
-        try:
-            from api import api as api_instance
-            api_instance.start_main_hover_bridge(window)
-        except Exception as e:
-            log.warning(f"Main window hover bridge failed: {e}")
-        
-        # 设置系统托盘
+        # 设置系统托盘（先于悬浮桥接，避免被其等待主窗口 shown 阻塞）
         _setup_tray(window)
-        
+
         # 启动鼠标拖选钩子（选区悬浮翻译按钮，配置开关控制）
         try:
             if config.get("selection_hover_button", True):
@@ -1086,7 +1304,7 @@ def main():
                 log.info("Hover button disabled by config")
         except Exception as e:
             log.warning(f"Mouse selection hook failed: {e}")
-        
+
         # 启动剪贴板监听（复制即翻译，配置开关控制，默认关闭）
         try:
             if config.get("clipboard_auto_translate", False):
@@ -1098,14 +1316,30 @@ def main():
                 log.info("Clipboard monitor disabled by config")
         except Exception as e:
             log.warning(f"Clipboard monitor failed: {e}")
-        
+
+        # 悬浮按钮 UI 线程桥：worker 探测成功后 PostMessage 到主窗口，
+        # 子类化 WndProc 在 UI 线程创建 glass（ULW 内容合成要求 UI 线程）
+        try:
+            from api import api as api_instance
+            api_instance.start_main_hover_bridge(window)
+        except Exception as e:
+            log.warning(f"Main window hover bridge failed: {e}")
+
         log.info("All components initialized")
-    
-    # 运行应用
+
+    # 运行应用（持久化 WebView2 配置目录，避免每次启动重建临时 profile）
+    webview_storage_dir = DATA_DIR / "webview2"
+    try:
+        webview_storage_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        log.warning(f"Create WebView2 storage dir failed: {e}")
     log.info("Starting pywebview...")
     webview.start(
         debug=config.get("debug", False),
-        func=on_started
+        func=on_started,
+        private_mode=False,
+        storage_path=str(webview_storage_dir),
+        http_port=_choose_webview_http_port(),
     )
     
     # 清理

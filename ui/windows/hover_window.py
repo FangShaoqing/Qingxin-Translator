@@ -3,6 +3,11 @@
 import threading
 
 from core.logger import log
+from ui.windows.dpi import (
+    screen_scale_at,
+    work_area_at,
+    clamp_into_area,
+)
 from ui.windows.win32 import user32 as win32_user32, set_tool_window
 
 
@@ -44,21 +49,22 @@ class HoverWindowMixin:
             hwnd = self._find_hover_btn_hwnd()
             if not hwnd:
                 return False
-            # 目标逻辑尺寸：窗口 72x28 = 卡片尺寸（占满窗口，无多余底框）
-            scale = self._screen_dpi_at(x, y) / 96.0
-            w = max(72, int(round(72 * scale)))
-            h = max(28, int(round(28 * scale)))
+            # 目标逻辑尺寸：窗口 56x28 = 卡片尺寸（与 100% DPI Skia 卡片一致）
+            scale = screen_scale_at(self, x, y)
+            logical = getattr(self, "_hover_btn_logical_size", None) or (56, 28)
+            w = max(1, int(round(max(56, logical[0]) * scale)))
+            h = max(1, int(round(max(28, logical[1]) * scale)))
 
             # 定位：按钮显示在鼠标右下方（选区末尾附近），超界则翻转
-            mx, my = x + int(round(14 * scale)), y + int(round(10 * scale))
-            sw = user32.GetSystemMetrics(0)
-            sh = user32.GetSystemMetrics(1)
-            if mx + w > sw:
-                mx = x - w - int(round(14 * scale))
-            if my + h > sh:
-                my = y - h - int(round(10 * scale))
-            mx = max(0, mx)
-            my = max(0, my)
+            ax, ay, aw, ah = work_area_at(user32, x, y)
+            off_x = int(round(14 * scale))
+            off_y = int(round(10 * scale))
+            mx, my = x + off_x, y + off_y
+            if mx + w > ax + aw:
+                mx = x - w - off_x
+            if my + h > ay + ah:
+                my = y - h - off_y
+            mx, my = clamp_into_area(mx, my, w, h, ax, ay, aw, ah)
 
             # 无任务栏按钮 + 不激活 + 清除 APPWINDOW
             set_tool_window(hwnd, no_activate=True)
@@ -69,6 +75,12 @@ class HoverWindowMixin:
             user32.ShowWindow(hwnd, 9)   # SW_RESTORE
             user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002)  # TOPMOST
             user32.MoveWindow(hwnd, mx, my, w, h, True)
+            try:
+                if getattr(self, "_hover_btn_window", None):
+                    self._hover_btn_window.evaluate_js(
+                        "window.__playHoverBtnIn && window.__playHoverBtnIn()")
+            except Exception:
+                pass
             log.debug(f"Hover btn shown at ({mx}, {my}) size={w}x{h} scale={scale:.2f}")
             return True
         except Exception as e:
@@ -105,10 +117,20 @@ class HoverWindowMixin:
             rect = RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(rect))
             # 内容精确尺寸（含边框），最小兜底
-            w = max(width, 72)
-            h = max(height, 28)
+            logical_w = max(int(width), 56)
+            logical_h = max(int(height), 28)
+            self._hover_btn_logical_size = (logical_w, logical_h)
+            target = getattr(self, "_hover_btn_target", None)
+            if target:
+                tx, ty = target
+            else:
+                tx = (rect.left + rect.right) // 2
+                ty = (rect.top + rect.bottom) // 2
+            scale = screen_scale_at(self, tx, ty)
+            w = max(1, int(round(logical_w * scale)))
+            h = max(1, int(round(logical_h * scale)))
             user32.MoveWindow(hwnd, rect.left, rect.top, w, h, True)
-            log.debug(f"Hover btn resize to {w}x{h}")
+            log.debug(f"Hover btn resize to {logical_w}x{logical_h} scale={scale:.2f} -> {w}x{h}")
         except Exception as e:
             log.debug(f"resize_hover_btn failed: {e}")
         finally:
@@ -221,8 +243,6 @@ class HoverWindowMixin:
         不在 WH_MOUSE_LL 钩子回调里执行 SendInput/窗口操作（不可靠且阻塞系统）。
         """
         try:
-            if not self._hover_btn_window:
-                return
             # 菜单/tooltip 可见时不显示（避免遮挡）
             if self._tray_menu_visible() or self._tray_tooltip_visible:
                 return
@@ -380,14 +400,24 @@ class HoverWindowMixin:
             WM_HOVER_GLASS = 0x0400 + 10  # WM_USER+10（悬浮按钮）
             WM_MENU_GLASS = 0x0400 + 11   # WM_USER+11（托盘菜单）
             WM_TIP_GLASS = 0x0400 + 12    # WM_USER+12（托盘 tooltip）
+            WM_SHOW_MAIN = 0x0400 + 13    # WM_USER+13（单实例唤起主窗口）
+            WM_SYSCOMMAND = 0x0112
+            SC_MINIMIZE = 0xF020
+            SC_RESTORE = 0xF120
             self._hover_glass_msg = WM_HOVER_GLASS
             self._hover_menu_msg = WM_MENU_GLASS
             self._hover_tip_msg = WM_TIP_GLASS
+            self._hover_show_msg = WM_SHOW_MAIN
 
             hwnd = self._window_hwnd_of(window)
             if not hwnd:
                 log.warning("Hover bridge: main hwnd not found")
                 return
+            try:
+                from ui.windows.win32 import ensure_minimize_box
+                ensure_minimize_box(hwnd)
+            except Exception:
+                pass
             old_proc = u32.GetWindowLongPtrW(hwnd, GWLP_WNDPROC)
             if not old_proc:
                 log.warning("Hover bridge: GetWindowLongPtrW failed")
@@ -399,6 +429,24 @@ class HoverWindowMixin:
                 wintypes.WPARAM, wintypes.LPARAM)
 
             def _proc(h, msg, wparam, lparam):
+                if msg == WM_SYSCOMMAND and not getattr(self, "_main_anim_passthrough", False):
+                    try:
+                        cmd = int(wparam) & 0xFFF0
+                        if cmd == SC_MINIMIZE and u32.IsWindowVisible(h) and not u32.IsIconic(h):
+                            if self._begin_main_minimize_animation():
+                                return 0
+                        elif cmd == SC_RESTORE and u32.IsIconic(h):
+                            if self._begin_main_restore_animation():
+                                return 0
+                    except Exception as e:
+                        log.debug(f"main syscommand animation hook error: {e}")
+                if msg == WM_SHOW_MAIN:
+                    try:
+                        threading.Thread(target=self.activate_main_window,
+                                         daemon=True, name="SingleInstanceShow").start()
+                    except Exception as e:
+                        log.debug(f"single instance show dispatch error: {e}")
+                    return 0
                 if msg == WM_HOVER_GLASS:
                     try:
                         if not self._card_renderer.show_button(int(wparam), int(lparam)):
