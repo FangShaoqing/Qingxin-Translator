@@ -1,0 +1,72 @@
+altgraph==0.17.5
+    # via pyinstaller
+anyio==4.16.0
+    # via httpx
+bottle==0.13.5
+    # via pywebview
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+cffi==2.1.1
+    # via
+    #   clr-loader
+    #   cryptography
+clr-loader==0.3.1
+    # via pythonnet
+cryptography==51.0.1
+    # via -r requirements.txt
+h11==0.16.0
+    # via httpcore
+httpcore==1.0.9
+    # via httpx
+httpx==0.29.0
+    # via -r requirements.txt
+idna==3.22
+    # via
+    #   anyio
+    #   httpx
+langdetect==1.0.9
+    # via -r requirements.txt
+packaging==26.4
+    # via
+    #   pyinstaller
+    #   pyinstaller-hooks-contrib
+peewee==4.5.3
+    # via -r requirements.txt
+pefile==2024.8.26
+    # via pyinstaller
+pillow==13.0.0
+    # via
+    #   -r requirements.txt
+    #   pystray
+proxy-tools==0.1.0
+    # via pywebview
+pycparser==3.12
+    # via cffi
+pyinstaller==6.22.3
+    # via -r requirements.txt
+pyinstaller-hooks-contrib==2026.11
+    # via pyinstaller
+pystray==0.19.5
+    # via -r requirements.txt
+pythonnet==3.2.1
+    # via pywebview
+pywebview==6.2.1
+    # via -r requirements.txt
+pywin32==312
+    # via -r requirements.txt
+pywin32-ctypes==0.2.3
+    # via pyinstaller
+setuptools==84.2.1
+    # via pyinstaller
+six==1.17.0
+    # via
+    #   langdetect
+    #   pystray
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   pywebview
+winsdk==1.0.0b10
+    # via -r requirements.txt

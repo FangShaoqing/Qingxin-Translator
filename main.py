@@ -3,7 +3,6 @@ Qingxin Translator - Main Entry Point (pywebview)
 青欣翻译 - 程序入口
 """
 
-import os
 import sys
 import threading
 from pathlib import Path
@@ -26,15 +25,8 @@ else:
 
 sys.path.insert(0, str(ROOT_DIR))
 
-# 启动时自动设置代理
 from core.proxy_manager import setup_proxy
-proxy = setup_proxy()
-
-# 初始化日志
-from core.logger import log
-log.info("=" * 50)
-log.info("Qingxin Translator starting...")
-log.info(f"Proxy: {proxy or 'None'}")
+from core.logger import log, redact_text
 
 
 def _verify_packaged_components():
@@ -73,15 +65,14 @@ def _verify_packaged_components():
         log.warning(f"Component check failed: {e}")
 
 
-_verify_packaged_components()
-
 import webview
 from api import api
 from app.config import config
-from app.constants import APP_NAME, APP_VERSION, ICONS_DIR
+from app.constants import APP_NAME, APP_VERSION
 from models.database import init_db, close_db
 from core.translator import translator_manager
 from core.llm_translator import llm_translator
+from ui.windows.aux_lifecycle import configure_aux_window
 
 # 窗口可见状态追踪
 _window_visible = True
@@ -92,29 +83,73 @@ _main_window = None
 
 
 def setup_app():
-    """初始化应用"""
+    """初始化应用（Composition root：显式构造服务并注入 Api）"""
     log.info("Initializing application...")
-    
+
     # 初始化数据库
     init_db()
     log.info("Database initialized")
-    
+
+    # 历史保留期清理（history_retention_days=0 表示永久保留）
+    try:
+        from services.records import HistoryService
+        purged = HistoryService(config_store=config).purge_expired()
+        if purged:
+            log.info(f"Purged {purged} expired history records")
+    except Exception as e:
+        log.warning(f"History retention purge failed: {e}")
+
+    # 显式组合依赖并注入 Api（不依赖模块级隐式单例的替换）
+    try:
+        from services.translation import TranslationService
+        from services.settings import SettingsService
+        from services.records import FavoriteService, HistoryService
+        from services.backup import BackupService
+        from services.update import UpdateService
+        fav_service = FavoriteService()
+        history_service = HistoryService(config_store=config, favorite_service=fav_service)
+        api.configure_services(
+            config_store=config,
+            favorite_service=fav_service,
+            history_service=history_service,
+            translation_service=TranslationService(
+                config_store=config,
+                history_sink=history_service.add,
+                auto_copy=api._auto_copy_result,
+            ),
+            settings_service=SettingsService(
+                config_store=config,
+                startup_check=api._is_startup_registered,
+                startup_setter=api._set_startup_registered,
+            ),
+            backup_service=BackupService(
+                config_store=config,
+                close_db=close_db,
+                init_db=init_db,
+                reload_config=config.load,
+            ),
+            update_service=UpdateService(on_quit=api._quit_for_update),
+        )
+        log.info("Services composed and injected into Api")
+    except Exception as e:
+        log.warning(f"Service composition failed, using Api defaults: {e}")
+
     # 注册翻译引擎
     translator_manager.register_engine(llm_translator)
-    
-    # 注册 Bing 备用引擎（主引擎失败时降级使用）
+
+    # 注册 Bing 备用引擎（主引擎失败且设置开启降级时使用）
     try:
         from core.bing_translator import bing_translator
         translator_manager.register_engine(bing_translator)
         log.info("Bing fallback engine registered")
     except Exception as e:
         log.warning(f"Failed to register Bing engine: {e}")
-    
+
     # 打印可用引擎
     available = translator_manager.get_available_engines()
     log.info(f"Available translation engines: {available}")
     log.info(f"LLM available: {llm_translator.is_available()}")
-    
+
     log.info(f"{APP_NAME} v{APP_VERSION} initialized")
     log.info(f"Config: {config.config_path}")
 
@@ -192,10 +227,12 @@ def _save_window_position(window) -> None:
         screen_h = user32.GetSystemMetrics(1)
         if x < -50 or y < -50 or x > screen_w or y > screen_h:
             return
-        config.set("window_x", int(x))
-        config.set("window_y", int(y))
-        config.set("window_width", int(w))
-        config.set("window_height", int(h))
+        config.update({
+            "window_x": int(x),
+            "window_y": int(y),
+            "window_width": int(w),
+            "window_height": int(h),
+        })
         log.info(f"Window position saved: ({x}, {y}) {w}x{h}")
     except Exception as e:
         log.debug(f"Save window position failed: {e}")
@@ -255,7 +292,6 @@ def _toggle_window():
                     SWP_NOMOVE = 0x0002
                     SWP_NOSIZE = 0x0001
                     HWND_TOPMOST = ctypes.c_void_p(-1)
-                    HWND_NOTOPMOST = ctypes.c_void_p(-2)
 
                     user32.ShowWindow(hwnd, SW_RESTORE)
                     user32.ShowWindow(hwnd, SW_SHOW)
@@ -589,24 +625,38 @@ def _trigger_selection_translate():
         from api import api
         result = api.translate_selection()
         if result and not result.get("success"):
-            log.warning(f"Selection translate failed: {result.get('error', 'unknown')}")
+            log.warning(f"Selection translate failed: {redact_text(result.get('error', 'unknown'))}")
     except Exception as e:
         log.error(f"Selection translate error: {e}", exc_info=True)
+
+
+def _trigger_screenshot_translate():
+    """截图翻译快捷键触发：框选屏幕 → OCR → 翻译（F5）"""
+    try:
+        from api import api as api_instance
+        threading.Thread(
+            target=api_instance.screenshot_translate,
+            daemon=True, name="ScreenshotTranslate").start()
+    except Exception as e:
+        log.error(f"Screenshot translate error: {e}", exc_info=True)
 
 
 def _setup_hotkey(window):
     """设置全局快捷键"""
     try:
         from core.hotkey_manager import hotkey_manager
-        
-        # 主窗口切换快捷键（使用旧的热键管理器）
+
+        # 主窗口切换快捷键
         hotkey = config.get("hotkey", "")
         if hotkey:
-            result = hotkey_manager.start(hotkey, _toggle_window)
-            log.info(f"Window toggle hotkey registered: {hotkey} (result={result})")
+            hid, err = hotkey_manager.register_hotkey(hotkey, _toggle_window)
+            if err:
+                log.warning(f"Window toggle hotkey failed: {hotkey} ({err})")
+            else:
+                log.info(f"Window toggle hotkey registered: {hotkey} (id={hid})")
         else:
             log.info("No window toggle hotkey configured")
-        
+
         # 划词翻译快捷键（使用原热键管理器 + 剪贴板读取）
         selection_hotkey = config.get("selection_translate_hotkey", "")
         if selection_hotkey:
@@ -614,18 +664,32 @@ def _setup_hotkey(window):
                 from api import api
                 from core.selection_translator import selection_translator
                 selection_translator.set_translate_callback(api.translate_selection_callback)
-                
-                result = hotkey_manager.register(selection_hotkey, _trigger_selection_translate)
-                log.info(f"Selection translate hotkey registered: {selection_hotkey} (result={result})")
+
+                hid, err = hotkey_manager.register_hotkey(
+                    selection_hotkey, _trigger_selection_translate)
+                if err:
+                    log.warning(f"Selection hotkey failed: {selection_hotkey} ({err})")
+                else:
+                    log.info(f"Selection translate hotkey registered: {selection_hotkey} (id={hid})")
             except Exception as e:
                 log.error(f"Failed to register selection hotkey: {e}", exc_info=True)
         else:
             log.info("No selection translate hotkey configured")
-        
+
+        # 截图翻译快捷键（可选）
+        screenshot_hotkey = config.get("screenshot_hotkey", "")
+        if screenshot_hotkey:
+            hid, err = hotkey_manager.register_hotkey(
+                screenshot_hotkey, _trigger_screenshot_translate)
+            if err:
+                log.warning(f"Screenshot hotkey failed: {screenshot_hotkey} ({err})")
+            else:
+                log.info(f"Screenshot hotkey registered: {screenshot_hotkey} (id={hid})")
+
         # 检查监听器状态
         log.info(f"Hotkey manager running: {hotkey_manager._running}")
         log.info(f"Registered hotkeys: {list(hotkey_manager._callbacks.keys())}")
-            
+
     except Exception as e:
         log.error(f"Failed to setup hotkeys: {e}", exc_info=True)
 
@@ -750,6 +814,11 @@ def _acquire_single_instance() -> bool:
 
 def main():
     """主函数"""
+    proxy = setup_proxy()
+    log.info("=" * 50)
+    log.info("Qingxin Translator starting...")
+    log.info(f"Proxy: {proxy or 'None'}")
+    _verify_packaged_components()
     # 单实例控制：已有一个实例时唤起其窗口并退出
     if not _acquire_single_instance():
         return
@@ -826,7 +895,7 @@ def main():
     try:
         bubble = webview.create_window(
             title="QingxinBubble",
-            url=str(ROOT_DIR / "web" / "bubble.html") + "?v=3",  # 版本号强制刷新 WebView2 缓存
+            url=str(ROOT_DIR / "web" / "bubble.html") + "?v=4",  # 版本号强制刷新 WebView2 缓存
             width=120,       # 初始小尺寸，避免显示时闪大气泡（JS 会自适应修正）
             height=60,
             min_size=(1, 1),   # 关键：取消默认最小尺寸(200x100)限制，否则内容自适应缩小时被钳制
@@ -841,7 +910,9 @@ def main():
             js_api=api
         )
         api.set_bubble_window(bubble)
-        
+        configure_aux_window(bubble, "QingxinBubble",
+                              is_active=lambda: api._bubble_visible)
+
         # 气泡窗口禁止关闭，只能隐藏（避免引用失效）；退出时允许关闭
         def _on_bubble_closing():
             global _real_quit
@@ -879,12 +950,8 @@ def main():
             js_api=api
         )
         api.set_tray_menu_window(tray_menu_win)
-        # 创建后立即隐藏（Win32）：避免启动时窗口闪现/出现在任务栏
-        try:
-            api.hide_tray_menu()
-        except Exception:
-            pass
-        
+        configure_aux_window(tray_menu_win, "QingxinTrayMenu")
+
         # 菜单窗口禁止关闭，只能隐藏（避免引用失效）；退出时允许关闭
         def _on_tray_menu_closing():
             global _real_quit
@@ -921,12 +988,9 @@ def main():
             js_api=api
         )
         api.set_tray_tooltip_window(tooltip_win)
-        # 创建后立即隐藏（Win32）：避免启动时窗口闪现/出现在任务栏
-        try:
-            api.hide_tray_tooltip()
-        except Exception:
-            pass
-        
+        configure_aux_window(tooltip_win, "QingxinTooltip",
+                              is_active=lambda: api._tray_tooltip_visible)
+
         def _on_tooltip_closing():
             global _real_quit
             if _real_quit:
@@ -961,13 +1025,13 @@ def main():
         )
         api.set_hover_btn_window(hover_btn_win)
         # 页面加载完成标记（显示前等待，避免首次显示空白）
-        hover_btn_win.events.loaded += lambda: setattr(api, "_hover_btn_ready", True)
-        # 创建后立即隐藏（Win32）
-        try:
-            api.hide_hover_btn()
-        except Exception:
-            pass
-        
+        def _on_hover_btn_loaded():
+            api._hover_btn_ready = True
+            api._hover_btn_ready_event.set()
+        hover_btn_win.events.loaded += _on_hover_btn_loaded
+        configure_aux_window(hover_btn_win, "QingxinHoverBtn",
+                              is_active=lambda: api._hover_btn_visible)
+
         def _on_hover_btn_closing():
             global _real_quit
             if _real_quit:
@@ -988,32 +1052,8 @@ def main():
     # 启动后的初始化函数
     def on_started():
         log.info("pywebview started, initializing components...")
-        
-        # 启动后立即隐藏辅助窗口（它们在屏幕外，但可能闪现/出现在任务栏）
-        try:
-            from api import api as api_instance
-            api_instance.hide_bubble()
-            api_instance.hide_tray_tooltip()
-            api_instance.hide_tray_menu()
-            api_instance.hide_hover_btn()
-        except Exception:
-            pass
-        
-        # 延迟初始化快捷键，确保 pywebview 完全启动
-        import time
-        time.sleep(1.0)
-        
-        # 再次确保辅助窗口隐藏（WebView2 完全就绪后）
-        try:
-            from api import api as api_instance
-            api_instance.hide_bubble()
-            api_instance.hide_tray_tooltip()
-            api_instance.hide_tray_menu()
-            api_instance.hide_hover_btn()
-        except Exception:
-            pass
-        
-        # 设置快捷键
+
+        # 设置快捷键（RegisterHotKey 后端自带就绪握手，无需固定 sleep）
         _setup_hotkey(window)
         
         # 主窗口跨屏 DPI 自适应（per-monitor v2）：

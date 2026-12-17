@@ -38,7 +38,7 @@ class TestBingTranslator:
         t = self._make_translator()
         result = t.translate("", "en", "zh")
         assert result.success is False
-        assert "empty" in result.error_message.lower()
+        assert "请输入" in result.error_message or "empty" in result.error_message.lower()
 
     def test_translate_same_language(self):
         t = self._make_translator()

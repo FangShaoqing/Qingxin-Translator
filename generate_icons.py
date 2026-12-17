@@ -3,7 +3,6 @@ Qingxin Translator - Icon Generator
 生成应用图标
 """
 
-import sys
 from pathlib import Path
 
 # 尝试导入PIL

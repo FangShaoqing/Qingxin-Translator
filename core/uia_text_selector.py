@@ -3,8 +3,6 @@ Qingxin Translator - UIA Text Selector
 通过 Windows UI Automation 获取当前选中的文本（备用方案）
 """
 
-import ctypes
-import ctypes.wintypes
 from typing import Optional
 
 from core.logger import log

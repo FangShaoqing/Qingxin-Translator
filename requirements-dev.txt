@@ -1,0 +1,4 @@
+# Qingxin Translator development / CI dependencies (pinned - E6)
+-r requirements.lock
+pytest==9.1.1
+ruff==0.15.4

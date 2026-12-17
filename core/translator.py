@@ -4,7 +4,7 @@ Qingxin Translator - Translator Engine Abstraction
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 from enum import Enum
 
@@ -28,6 +28,10 @@ class TranslationResult:
     engine: str
     success: bool = True
     error_message: str = ""
+    error_code: str = ""
+    cancelled: bool = False
+    used_fallback: bool = False
+    fallback_reason: str = ""
     
     def to_dict(self) -> dict:
         """转换为字典"""

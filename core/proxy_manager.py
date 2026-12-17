@@ -51,7 +51,3 @@ def get_proxy_dict():
     if proxy:
         return {'http': proxy, 'https': proxy}
     return None
-
-
-# 启动时自动设置代理
-setup_proxy()

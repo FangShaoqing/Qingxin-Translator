@@ -7,7 +7,6 @@ Qingxin Translator - System Tray Manager
 """
 
 import threading
-from pathlib import Path
 from typing import Callable, Optional
 
 import pystray

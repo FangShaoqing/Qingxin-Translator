@@ -4,11 +4,11 @@ Qingxin Translator - History Model
 """
 
 import datetime
-from typing import List, Optional
+from typing import List
 
-from peewee import TextField, DateTimeField, CharField, IntegerField
+from peewee import TextField, DateTimeField, CharField
 
-from models.database import BaseModel, db
+from models.database import BaseModel
 
 
 class History(BaseModel):

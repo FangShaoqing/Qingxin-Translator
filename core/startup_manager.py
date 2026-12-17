@@ -16,10 +16,19 @@ REGISTRY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_KEY = APP_NAME.replace(" ", "_")
 
 
+def get_startup_command() -> str:
+    """构建开机自启命令行；路径含空格时用双引号包裹（P2 unquoted path 修复）。"""
+    exe_path = sys.executable
+    if getattr(sys, 'frozen', False):
+        return f'"{exe_path}"'
+    script_path = Path(__file__).parent.parent / "main.py"
+    return f'"{exe_path}" "{script_path}"'
+
+
 def is_launch_at_startup() -> bool:
     """
     检查是否设置了开机自启
-    
+
     Returns:
         bool: 是否开机自启
     """
@@ -30,7 +39,7 @@ def is_launch_at_startup() -> bool:
             0,
             winreg.KEY_READ
         )
-        
+
         try:
             value, _ = winreg.QueryValueEx(key, APP_KEY)
             return bool(value)
@@ -42,16 +51,18 @@ def is_launch_at_startup() -> bool:
         return False
 
 
-def set_launch_at_startup(enable: bool) -> bool:
+def set_launch_at_startup(enable: bool, config_store=None) -> bool:
     """
     设置开机自启
-    
+
     Args:
         enable: 是否启用
-        
+        config_store: 可选配置存储（默认模块级 config）
+
     Returns:
         bool: 是否设置成功
     """
+    key = None
     try:
         key = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
@@ -59,32 +70,30 @@ def set_launch_at_startup(enable: bool) -> bool:
             0,
             winreg.KEY_WRITE
         )
-        
+
         if enable:
-            # 获取可执行文件路径
-            if getattr(sys, 'frozen', False):
-                # 打包后的exe
-                exe_path = sys.executable
-            else:
-                # 开发环境，创建启动脚本
-                exe_path = sys.executable
-                script_path = Path(__file__).parent.parent / "main.py"
-                exe_path = f'"{exe_path}" "{script_path}"'
-            
-            winreg.SetValueEx(key, APP_KEY, 0, winreg.REG_SZ, exe_path)
+            winreg.SetValueEx(key, APP_KEY, 0, winreg.REG_SZ, get_startup_command())
         else:
             try:
                 winreg.DeleteValue(key, APP_KEY)
             except FileNotFoundError:
                 pass
-        
+
         winreg.CloseKey(key)
-        
-        # 更新配置
-        config.set("launch_at_startup", enable)
-        
+        key = None
+
+        try:
+            (config_store or config).set("launch_at_startup", enable)
+        except Exception:
+            pass
+
         return True
     except Exception as e:
+        if key is not None:
+            try:
+                winreg.CloseKey(key)
+            except Exception:
+                pass
         print(f"Failed to set launch at startup: {e}")
         return False
 

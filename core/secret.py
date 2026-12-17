@@ -11,9 +11,13 @@ API Key 加密存储（Windows DPAPI）
 import base64
 import ctypes
 import ctypes.wintypes as wintypes
+import os
 from typing import Optional
 
 from core.logger import log
+
+PBKDF2_ITERATIONS = 200_000
+_PORTABLE_PREFIX = "pbgcm1:"
 
 # CryptProtectData 标志
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -115,3 +119,55 @@ def decrypt(encoded: str) -> Optional[str]:
     except Exception as e:
         log.warning(f"DPAPI decrypt failed: {e}")
         return None
+
+
+def encrypt_with_password(plain_text: str, password: str) -> str:
+    """用备份密码加密文本（PBKDF2-SHA256 + AES-256-GCM），返回可跨机迁移的字符串。"""
+    if not plain_text:
+        return ""
+    if not password:
+        raise ValueError("备份密码不能为空")
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+    salt = os.urandom(16)
+    nonce = os.urandom(12)
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(), length=32, salt=salt,
+        iterations=PBKDF2_ITERATIONS,
+    )
+    key = kdf.derive(password.encode("utf-8"))
+    ciphertext = AESGCM(key).encrypt(nonce, plain_text.encode("utf-8"), None)
+    blob = base64.b64encode(salt + nonce + ciphertext).decode("ascii")
+    return _PORTABLE_PREFIX + blob
+
+
+def decrypt_with_password(token: str, password: str) -> Optional[str]:
+    """解密备份密码加密的字符串；密码错误或格式不符返回 None。"""
+    if not token or not isinstance(token, str) or not token.startswith(_PORTABLE_PREFIX):
+        return None
+    if not password:
+        return None
+    try:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+        raw = base64.b64decode(token[len(_PORTABLE_PREFIX):])
+        if len(raw) < 16 + 12 + 16:
+            return None
+        salt, nonce, ciphertext = raw[:16], raw[16:28], raw[28:]
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(), length=32, salt=salt,
+            iterations=PBKDF2_ITERATIONS,
+        )
+        key = kdf.derive(password.encode("utf-8"))
+        plain = AESGCM(key).decrypt(nonce, ciphertext, None)
+        return plain.decode("utf-8")
+    except Exception:
+        return None
+
+
+def is_password_encrypted(token: str) -> bool:
+    return isinstance(token, str) and token.startswith(_PORTABLE_PREFIX)

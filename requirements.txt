@@ -1,26 +1,30 @@
-# Qingxin Translator Dependencies
+# Qingxin Translator Dependencies (pinned - E6)
+# 基线：Python 3.14 / Windows 11（完整传递依赖见 requirements.lock）
 
 # GUI Framework
-pywebview>=5.0
+pywebview==6.2.1
 
 # Translation Engines
-httpx>=0.24.0
+httpx==0.29.0
 
 # Database
-peewee>=3.17.0
+peewee==4.5.3
 
 # System Integration
-pywin32>=306
-pystray>=0.19.0
+pywin32==312
+pystray==0.19.5
 
 # Language Detection
-langdetect>=1.0.9
+langdetect==1.0.9
 
-# Image Processing (for icon generation)
-Pillow>=10.0.0
+# Image Processing
+Pillow==13.0.0
 
 # Windows OCR (image translation)
-winsdk>=1.0.0b10
+winsdk==1.0.0b10
+
+# Encryption (portable password-protected backups, F3)
+cryptography==51.0.1
 
 # Packaging
-pyinstaller>=6.0.0
+pyinstaller==6.22.3

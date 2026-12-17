@@ -3,7 +3,7 @@ Tests for core.translator module
 """
 
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock
 from core.translator import (
     TranslationEngine, TranslationResult, TranslatorEngine, TranslatorManager
 )
@@ -210,7 +210,7 @@ class TestTranslatorManager:
         self.manager.register_engine(engine)
         # Note: switch_engine calls config.set, may need mock
         # Just test basic flow
-        result = self.manager.switch_engine("test")
+        self.manager.switch_engine("test")
         # May return True or False depending on config availability
 
 

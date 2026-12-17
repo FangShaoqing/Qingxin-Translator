@@ -3,7 +3,7 @@
 
 #define MyAppName "青欣翻译"
 #define MyAppNameEn "Qingxin Translator"
-#define MyAppVersion "0.3.15"
+#include "version.iss"
 #define MyAppPublisher "Qingxin"
 #define MyAppExeName "QingxinTranslator.exe"
 
@@ -62,12 +62,19 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; 应用内更新（静默安装且带 /RELAUNCH=1）：安装完成后自动重启应用
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WantRelaunch
 
 [UninstallDelete]
 ; 卸载时清理用户数据目录（可选，取消注释则卸载时删除数据）
 ; Type: filesandordirs; Name: "{app}\data"
 
 [Code]
+function WantRelaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 // 安装前检查是否正在运行
 function InitializeSetup(): Boolean;
 var

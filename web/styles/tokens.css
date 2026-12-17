@@ -1,0 +1,119 @@
+/* Qingxin Translator - Shared Design Tokens (single source of truth) */
+/* Keep in sync with app/constants.py FONT_STACK and app/config.py font_family. */
+
+:root {
+    --font-sans: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "Cascadia Mono", Consolas, monospace;
+
+    /* Brand */
+    --pink-primary: #F3D6DB;
+    --pink-light: #FCEFF1;
+    --pink-dark: #D6909B;
+    --pink-accent: #A33F4F;         /* primary interactive accent, >= 4.5:1 on light surfaces */
+    --pink-on: #3B2227;
+    --accent-contrast: #FFFFFF;
+
+    /* Surfaces */
+    --background: #FFFCFC;
+    --surface: #F7F2F3;
+    --surface-elevated: #FFFFFF;
+    --surface-hover: #FBF0F2;
+    --log-bg: #FAF7F7;
+    --switch-off: #D3C7C9;
+
+    /* Lines */
+    --border: #EBDADD;
+    --border-strong: #D9A6AF;
+    --border-subtle: #F3E7E9;
+
+    /* Ink */
+    --text-primary: #2B2224;
+    --text-secondary: #5C5053;
+    --text-tertiary: #746568;
+    --text-on-accent: #FFFFFF;
+    --text-danger: #B42318;
+    --text-success: #1F7A4D;
+
+    /* Elevation */
+    --shadow-sm: 0 1px 2px rgba(68, 35, 41, 0.06);
+    --shadow-md: 0 6px 18px rgba(68, 35, 41, 0.10);
+    --shadow-lg: 0 16px 40px rgba(68, 35, 41, 0.16);
+    --shadow-focus: 0 0 0 3px rgba(163, 63, 79, 0.16);
+
+    /* Shape & motion */
+    --radius-xs: 6px;
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+
+    --transition-fast: 0.15s ease;
+    --transition-normal: 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    --transition-spring: 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.2);
+
+    /* Shared control system (consumed by components.css) */
+    --control-height: 36px;
+    --control-height-sm: 32px;
+    --control-height-xs: 26px;
+    --control-radius: 9px;
+    --control-padding-x: 12px;
+    --control-bg: var(--surface-elevated);
+    --control-bg-hover: var(--surface-hover);
+    --control-border: var(--border);
+    --control-border-hover: var(--border-strong);
+    --control-text: var(--text-primary);
+    --control-placeholder: var(--text-tertiary);
+
+    /* Auxiliary windows */
+    --bubble-bg: #FFFFFF;
+    --bubble-border: #E3BCC3;
+    --bubble-toggle: #A33F4F;
+    --hover-bg: #FFFFFF;
+    --hover-border: #D9A6AF;
+    --hover-accent: #A33F4F;
+    --toast-bg: #FFFFFF;
+    --toast-text: #2B2224;
+    --toast-border: #D9A6AF;
+}
+
+[data-theme="dark"] {
+    --pink-primary: #5E3740;
+    --pink-light: #35272B;
+    --pink-dark: #D996A2;
+    --pink-accent: #F0A6B0;
+    --pink-on: #FFF4F6;
+    --accent-contrast: #2B1B1E;
+
+    --background: #1C191A;
+    --surface: #252122;
+    --surface-elevated: #2D2829;
+    --surface-hover: #352D2F;
+    --log-bg: #211D1E;
+    --switch-off: #5B5153;
+
+    --border: #3E3436;
+    --border-strong: #8F5E68;
+    --border-subtle: #322A2C;
+
+    --text-primary: #F3ECED;
+    --text-secondary: #CEC4C5;
+    --text-tertiary: #A99C9E;
+    --text-on-accent: #2B1B1E;
+    --text-danger: #FF9C92;
+    --text-success: #7ED3A6;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.40);
+    --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.55);
+    --shadow-focus: 0 0 0 3px rgba(240, 166, 176, 0.22);
+
+    --bubble-bg: #2A2526;
+    --bubble-border: #8F5E68;
+    --bubble-toggle: #F0A6B0;
+    --hover-bg: #2A2526;
+    --hover-border: #8F5E68;
+    --hover-accent: #F0A6B0;
+    --toast-bg: #352D2F;
+    --toast-text: #F3ECED;
+    --toast-border: #8F5E68;
+}

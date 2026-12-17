@@ -62,13 +62,16 @@ config = {
         'comtypes.client',
         'comtypes.gen',
         'comtypes.gen.UIAutomationClient',
+        # 截图选区（F5）与可移植备份加密（F3）
+        'tkinter',
+        'PIL.ImageTk',
+        'cryptography',
     ],
-    
+
     # 排除的模块（减小体积）
     # 注意：不要排除 numpy——skia-python 144 的像素缓冲依赖 numpy，
     # 排除后玻璃菜单/tooltip 渲染报 "No module named 'numpy'"（2026-08 v0.3.3 实测）
     'excludes': [
-        'tkinter',
         'matplotlib',
         'pandas',
         'scipy',
@@ -80,6 +83,17 @@ config = {
         'PySide6.QtSvg',
     ],
 }
+
+
+def sync_installer_version():
+    """把 app/constants.py 的 APP_VERSION 同步写入 Inno Setup 版本文件（A5 单一来源）。"""
+    from app.constants import APP_VERSION
+    version_file = ROOT_DIR / 'version.iss'
+    version_file.write_text(
+        '; Auto-synced from app/constants.py APP_VERSION by build.py (do not edit manually)\n'
+        f'#define MyAppVersion "{APP_VERSION}"\n',
+        encoding='utf-8')
+    return APP_VERSION
 
 
 def get_pyinstaller_args():
@@ -115,6 +129,12 @@ def get_pyinstaller_args():
 
 if __name__ == '__main__':
     import os
+    # 版本号单一来源：打包前同步 installer 版本文件
+    try:
+        sync_installer_version()
+    except Exception as e:
+        print(f"Warning: sync version.iss failed: {e}")
+
     # PyInstaller 依赖收集按 PATH 顺序搜索 DLL；IDEA 自带 JDK bin 含旧版
     # MSVCP140.dll(14.16 "cloudtest") 且排在 System32 之前 → 收集旧版致
     # skia.pyd 加载崩溃（0xC0000005，v0.3.3 实测）。构建前剔除 JDK 目录。

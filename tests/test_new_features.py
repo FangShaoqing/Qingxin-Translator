@@ -2,8 +2,7 @@
 Tests for new features and code changes
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 import shutil
 from pathlib import Path
 from core.translator import TranslationResult
@@ -39,7 +38,7 @@ class TestDefaultEngineOnline:
         mock_config.get.return_value = "online"
         
         # Create manager
-        manager = TranslatorManager()
+        TranslatorManager()
         
         # Verify the manager uses the config engine
         engine = mock_config.get("engine", "online")

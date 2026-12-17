@@ -10,7 +10,7 @@ from pathlib import Path
 # ==================== 路径常量 ====================
 APP_NAME = "Qingxin Translator"
 APP_NAME_CN = "青欣翻译"
-APP_VERSION = "0.3.15"
+APP_VERSION = "0.3.16"
 
 # 区分打包环境与开发环境
 # 打包后：sys._MEIPASS 指向临时解压目录（只读资源在这里）
@@ -47,12 +47,23 @@ STYLES_DIR = RESOURCES_DIR / "styles"
 # ==================== 翻译引擎 ====================
 ENGINE_ONLINE = "online"
 
-# 支持的语言
+# 支持的语言（与 language_detector.LANG_MAP 覆盖一致）
 LANGUAGES = {
     "auto": "自动识别",
     "zh": "中文",
     "en": "English",
+    "ja": "日本語",
+    "ko": "한국어",
+    "fr": "Français",
+    "de": "Deutsch",
+    "es": "Español",
+    "ru": "Русский",
+    "it": "Italiano",
+    "pt": "Português",
+    "ar": "العربية",
 }
+SUPPORTED_LANGUAGES = set(LANGUAGES.keys()) - {"auto"}
+FONT_STACK = '"HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif'
 
 # ==================== 主题 ====================
 THEME_LIGHT = "light"
@@ -87,11 +98,12 @@ class Colors:
 
 # ==================== 字体 ====================
 class Fonts:
-    """字体配置"""
-    CHINESE = "Source Han Sans"
+    """字体配置（与 web/styles/tokens.css、config.font_family 保持一致）"""
+    CHINESE = "Microsoft YaHei"
     CHINESE_FALLBACK = "Microsoft YaHei"
     ENGLISH = "Inter"
     MONOSPACE = "JetBrains Mono"
+    STACK = FONT_STACK
     
     SIZE_SMALL = 12
     SIZE_NORMAL = 14

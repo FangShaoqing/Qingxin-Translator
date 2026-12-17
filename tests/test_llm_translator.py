@@ -85,7 +85,7 @@ class TestLLMTranslator:
         translator = LLMTranslator()
         result = translator.translate("Hello", "en", "zh")
         assert result.success is False
-        assert "not configured" in result.error_message.lower()
+        assert "未配置" in result.error_message or "not configured" in result.error_message.lower()
 
     @patch('core.llm_translator.HTTPX_AVAILABLE', True)
     @patch('core.llm_translator.config')
@@ -103,7 +103,7 @@ class TestLLMTranslator:
         translator = LLMTranslator()
         result = translator.translate("", "en", "zh")
         assert result.success is False
-        assert "empty" in result.error_message.lower()
+        assert "请输入" in result.error_message or "empty" in result.error_message.lower()
 
     @patch('core.llm_translator.HTTPX_AVAILABLE', True)
     @patch('core.llm_translator.config')
@@ -301,11 +301,78 @@ class TestLLMTokenParam:
 
     @patch('core.llm_translator.HTTPX_AVAILABLE', True)
     @patch('core.llm_translator.config')
-    def test_thinking_param_always_present(self, mock_config):
+    def test_thinking_sent_for_supported_models(self, mock_config):
         t = self._make_translator(mock_config, "deepseek-chat")
         payload = self._get_payload(t)
-        assert "thinking" in payload
         assert payload["thinking"] == {"type": "disabled"}
+        t2 = self._make_translator(mock_config, "mimo-v2.5-pro")
+        assert self._get_payload(t2)["thinking"] == {"type": "disabled"}
+
+    @patch('core.llm_translator.HTTPX_AVAILABLE', True)
+    @patch('core.llm_translator.config')
+    def test_thinking_omitted_for_other_models(self, mock_config):
+        t = self._make_translator(mock_config, "glm-4.7-flash")
+        assert "thinking" not in self._get_payload(t)
+        t2 = self._make_translator(mock_config, "gpt-4o-mini")
+        assert "thinking" not in self._get_payload(t2)
+
+    @patch('core.llm_translator.HTTPX_AVAILABLE', True)
+    @patch('core.llm_translator.config')
+    def test_disable_thinking_false_omits_param(self, mock_config):
+        def mock_get(key, default=""):
+            if key == "api_url":
+                return "https://api.deepseek.com/v1"
+            if key == "api_key":
+                return "test-key"
+            if key == "api_model":
+                return "deepseek-chat"
+            if key == "disable_thinking":
+                return False
+            return default
+
+        mock_config.get.side_effect = mock_get
+        from core.llm_translator import LLMTranslator
+        t = LLMTranslator()
+        payload = t._build_payload("Hello", "en", "zh", stream=False)
+        assert "thinking" not in payload
+
+    @patch('core.llm_translator.HTTPX_AVAILABLE', True)
+    @patch('core.llm_translator.config')
+    def test_max_tokens_scales_with_text_and_cap(self, mock_config):
+        t = self._make_translator(mock_config, "deepseek-chat")
+        short = t._build_payload("Hello", "en", "zh", stream=False)
+        assert short["max_tokens"] == 1024
+
+        long_text = "中" * 2000
+        long_payload = t._build_payload(long_text, "zh", "en", stream=False)
+        assert long_payload["max_tokens"] == 4096
+        assert long_payload["max_tokens"] > 1024
+
+        # MiMo 同样使用动态值（参数名仍为 max_completion_tokens）
+        t_mimo = self._make_translator(mock_config, "mimo-v2.5-pro")
+        mimo_payload = t_mimo._build_payload(long_text, "zh", "en", stream=False)
+        assert mimo_payload["max_completion_tokens"] == 4096
+        assert "max_tokens" not in mimo_payload
+
+    @patch('core.llm_translator.HTTPX_AVAILABLE', True)
+    @patch('core.llm_translator.config')
+    def test_max_tokens_respects_custom_cap(self, mock_config):
+        def mock_get(key, default=""):
+            if key == "api_url":
+                return "https://api.deepseek.com/v1"
+            if key == "api_key":
+                return "test-key"
+            if key == "api_model":
+                return "deepseek-chat"
+            if key == "max_tokens_cap":
+                return 2048
+            return default
+
+        mock_config.get.side_effect = mock_get
+        from core.llm_translator import LLMTranslator
+        t = LLMTranslator()
+        payload = t._build_payload("中" * 2000, "zh", "en", stream=False)
+        assert payload["max_tokens"] == 2048
 
 
 class TestTestConnectionNoConfigMutation:
@@ -387,7 +454,7 @@ class TestTestConnectionNoConfigMutation:
 
         ok, msg = t.test_connection("", "", self.ARG_MODEL)
         assert ok is False
-        assert "API URL or API Key is not configured" in msg
+        assert ("未配置" in msg or "API URL or API Key is not configured" in msg)
         mock_config.set.assert_not_called()
         mock_config.save.assert_not_called()
 
@@ -535,7 +602,43 @@ class TestLLMRetry:
 
         mock_client.post.return_value = err_response
 
-        import pytest
         with pytest.raises(ValueError):
             t._call_api("Hello", "en", "zh")
         assert mock_wait.call_count == 0  # 不重试
+    @pytest.mark.parametrize("proxy_value", ["http://127.0.0.1:7890", None])
+    @patch('core.llm_translator.HTTPX_AVAILABLE', True)
+    @patch('core.llm_translator.config')
+    @patch('core.llm_translator.httpx.Client')
+    @patch('core.proxy_manager.get_proxy_url')
+    def test_stream_and_non_stream_share_proxy_client(
+            self, mock_get_proxy, mock_client_cls, mock_config, proxy_value):
+        mock_get_proxy.return_value = proxy_value
+        t = self._make_translator(mock_config)
+
+        client = MagicMock()
+        client.is_closed = False
+        ok_response = Mock()
+        ok_response.status_code = 200
+        ok_response.json.return_value = {
+            "choices": [{"message": {"content": "你好"}}]
+        }
+        client.post.return_value = ok_response
+
+        stream_response = Mock()
+        stream_response.status_code = 200
+        stream_response.iter_lines.return_value = iter([
+            'data: {"choices":[{"delta":{"content":"你好"}}]}',
+            'data: [DONE]',
+        ])
+        stream_cm = MagicMock()
+        stream_cm.__enter__.return_value = stream_response
+        client.stream.return_value = stream_cm
+        mock_client_cls.return_value = client
+
+        assert t._call_api("Hello", "en", "zh") == "你好"
+        chunks = []
+        assert t._call_api_stream("Hello", "en", "zh", chunks.append) == "你好"
+        assert "".join(chunks) == "你好"
+        # 流式与非流式共用同一客户端，且只按代理配置创建一次
+        assert mock_client_cls.call_count == 1
+        assert mock_client_cls.call_args.kwargs["proxy"] == proxy_value

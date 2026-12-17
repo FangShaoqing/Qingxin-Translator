@@ -3,7 +3,6 @@ Qingxin Translator - Language Detector
 语言检测模块
 """
 
-from typing import Optional
 
 try:
     from langdetect import detect, detect_langs

@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 *.pyo
@@ -28,3 +28,14 @@ installer_output/
 # 系统文件
 Thumbs.db
 Desktop.ini
+
+# Tool caches / coverage artifacts
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+coverage.xml
+*.tmp
+*.bak
+
+# Local API/data backups
+data/*.bak

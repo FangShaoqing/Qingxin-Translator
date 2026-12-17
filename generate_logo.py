@@ -134,8 +134,6 @@ def create_logo(size: int) -> Image.Image:
     # 用白色遮盖尾巴圆的上半部分，只保留右下弧形
     # 计算遮罩区域：圆环与尾巴重叠部分保留，其余白色覆盖
     # 简化处理：画一个白色矩形遮盖尾巴圆的左上部分
-    clip_x = tail_cx - tail_r - int(5 * scale)
-    clip_y = tail_cy - tail_r - int(5 * scale)
     # 遮盖尾巴圆中超出 Q 圆环的部分（左上方向）
     draw.ellipse(
         [q_cx - inner_r - int(10 * scale), q_cy - inner_r - int(10 * scale),

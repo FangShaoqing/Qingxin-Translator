@@ -3,7 +3,7 @@ Qingxin Translator - Terminology Table
 术语表：对常见专有名词进行替换
 """
 
-from typing import Dict, Tuple
+from typing import Dict
 
 # 术语表：中文 -> 英文
 # 格式：(中文, 英文) -> (替换后的英文)

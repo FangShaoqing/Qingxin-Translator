@@ -2,8 +2,7 @@
 Tests for core.language_detector module
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 
 
 class TestLanguageDetector:

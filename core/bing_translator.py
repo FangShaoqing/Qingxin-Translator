@@ -20,7 +20,8 @@ except ImportError:
     HTTPX_AVAILABLE = False
 
 from core.translator import TranslatorEngine, TranslationEngine, TranslationResult
-from core.logger import log
+from core.logger import log, redact_text
+from app.errors import ERROR_MESSAGES, localize_error_message
 
 
 # 语言代码映射（微软 API 使用 RFC 3066 代码，与语言检测器基本一致）
@@ -123,10 +124,10 @@ class BingTranslator(TranslatorEngine):
                   is_mixed: bool = False) -> TranslationResult:
         """翻译文本（非流式）"""
         if not self._available:
-            return self._create_error_result(text, source_lang, target_lang, "httpx is not installed")
+            return self._create_error_result(text, source_lang, target_lang, ERROR_MESSAGES["httpx_missing"])
 
         if not text or not text.strip():
-            return self._create_error_result(text, source_lang, target_lang, "Empty text")
+            return self._create_error_result(text, source_lang, target_lang, ERROR_MESSAGES["empty_text"])
 
         # 自动检测源语言
         if source_lang == "auto":
@@ -148,7 +149,8 @@ class BingTranslator(TranslatorEngine):
                 engine=self.engine_name, success=True
             )
         except Exception as e:
-            return self._create_error_result(text, source_lang, target_lang, str(e))
+            _, localized = localize_error_message(str(e))
+            return self._create_error_result(text, source_lang, target_lang, localized)
 
     def _call_api(self, text: str, source_lang: str, target_lang: str) -> str:
         """调用 Bing 翻译 API"""
@@ -183,7 +185,7 @@ class BingTranslator(TranslatorEngine):
         if not translated_text.strip():
             raise ValueError("Bing 返回空译文")
 
-        log.info(f"Bing translate OK: '{translated_text[:50]}...'")
+        log.info(f"Bing translate OK: {redact_text(translated_text, target_lang)}")
         return translated_text
 
     def close(self):

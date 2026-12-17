@@ -2,8 +2,7 @@
 Tests for core.proxy_manager module
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 import os
 
 

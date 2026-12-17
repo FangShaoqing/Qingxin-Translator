@@ -2,8 +2,7 @@
 Tests for translation interfaces
 """
 
-import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 
 
 class TestTranslationInterface:

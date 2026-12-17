@@ -6,7 +6,7 @@ Qingxin Translator - Database
 from peewee import SqliteDatabase, Model
 from pathlib import Path
 
-from app.constants import DATABASE_FILE, DATA_DIR
+from app.constants import DATABASE_FILE
 
 # 数据库实例
 db = SqliteDatabase(None)

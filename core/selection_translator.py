@@ -10,9 +10,10 @@ Qingxin Translator - Selection Translator
 import time
 import ctypes
 from ctypes import wintypes
-from typing import Optional, Callable
+from typing import Optional
 
-from core.logger import log
+from core.clipboard import get_clipboard_text, set_clipboard_text
+from core.logger import log, redact_text
 
 user32 = ctypes.windll.user32
 
@@ -78,17 +79,16 @@ def wait_user_copy(timeout=8.0) -> Optional[str]:
     返回复制的文本（剪贴板变化且非空）；超时返回 None。
     """
     try:
-        import pyperclip
         base = ""
         try:
-            base = pyperclip.paste() or ""
+            base = get_clipboard_text() or ""
         except Exception:
             pass
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(0.2)
             try:
-                t = pyperclip.paste()
+                t = get_clipboard_text()
                 if t and t.strip() and t != base:
                     return t.strip()
             except Exception:
@@ -100,8 +100,6 @@ def wait_user_copy(timeout=8.0) -> Optional[str]:
 
 def _try_send_ctrl_c() -> bool:
     """等修饰键松开 → 清剪贴板 → SendInput Ctrl+C → 等剪贴板变化"""
-    import pyperclip
-
     INPUT_KEYBOARD = 1
     KEYEVENTF_KEYUP = 0x0002
     VK_CONTROL = 0x11
@@ -145,15 +143,15 @@ def _try_send_ctrl_c() -> bool:
         time.sleep(0.01)
 
     # 记录剪贴板旧内容
-    old_cb = None
+    old_cb = ""
     try:
-        old_cb = pyperclip.paste()
+        old_cb = get_clipboard_text()
     except Exception:
         pass
 
     # 清剪贴板
     try:
-        pyperclip.copy("")
+        set_clipboard_text("")
     except Exception:
         pass
 
@@ -168,7 +166,7 @@ def _try_send_ctrl_c() -> bool:
     for _ in range(50):
         time.sleep(0.02)
         try:
-            t = pyperclip.paste()
+            t = get_clipboard_text()
             if t and t.strip():
                 return True
         except Exception:
@@ -208,7 +206,7 @@ def _try_send_ctrl_c() -> bool:
     # 失败，恢复
     if old_cb:
         try:
-            pyperclip.copy(old_cb)
+            set_clipboard_text(old_cb)
         except Exception:
             pass
     return False
@@ -246,8 +244,7 @@ class SelectionTranslator:
             pass
         # 2) SendInput Ctrl+C（注入）
         if _try_send_ctrl_c():
-            import pyperclip
-            text = pyperclip.paste()
+            text = get_clipboard_text()
             if text and text.strip():
                 return text.strip()
         log.info("Selection: auto-copy failed")
@@ -260,20 +257,16 @@ class SelectionTranslator:
         探测完成后剪贴板恢复原样，不干扰用户剪贴板。
         """
         try:
-            import pyperclip
-            old_cb = None
+            old_cb = ""
             try:
-                old_cb = pyperclip.paste()
+                old_cb = get_clipboard_text()
             except Exception:
                 pass
             if _try_send_ctrl_c():
-                text = pyperclip.paste()
+                text = get_clipboard_text()
                 # 恢复原剪贴板内容（探测完不保留选区）
                 try:
-                    if old_cb:
-                        pyperclip.copy(old_cb)
-                    else:
-                        pyperclip.copy("")
+                    set_clipboard_text(old_cb or "")
                 except Exception:
                     pass
                 if text and text.strip():
@@ -282,7 +275,7 @@ class SelectionTranslator:
                 # 复制失败：恢复剪贴板（_try_send_ctrl_c 失败时会自己恢复，这里兜底）
                 try:
                     if old_cb:
-                        pyperclip.copy(old_cb)
+                        set_clipboard_text(old_cb)
                 except Exception:
                     pass
             return None
@@ -295,7 +288,7 @@ class SelectionTranslator:
         text = self.get_selected_text()
         if not text:
             return {"success": False, "error": "自动复制未生效，请先 Ctrl+C 复制，再按快捷键"}
-        log.info(f"Translating: '{text[:50]}...' (len={len(text)})")
+        log.info(f"Translating: {redact_text(text)}")
         if self._translate_callback:
             try:
                 return self._translate_callback(text)

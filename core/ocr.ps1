@@ -44,20 +44,60 @@ try {
     $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 
-    # Create OCR engine (prefer Chinese, fallback to user profile)
-    $lang = New-Object Windows.Globalization.Language("zh-CN")
-    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
-    if (-not $engine) {
-        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    # Create OCR engines: prefer Chinese, then English / user profile
+    $engines = @()
+    $seenTags = @{}
+    foreach ($tag in @("zh-CN", "zh-Hans", "en-US")) {
+        try {
+            $lang = New-Object Windows.Globalization.Language($tag)
+            $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+            if ($eng) {
+                $recognizedTag = $eng.RecognizerLanguage.LanguageTag
+                if (-not $seenTags.ContainsKey($recognizedTag)) {
+                    $seenTags[$recognizedTag] = $true
+                    $engines += $eng
+                }
+            }
+        } catch {}
     }
-    if (-not $engine) {
+    $profileEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if ($profileEngine) {
+        $recognizedTag = $profileEngine.RecognizerLanguage.LanguageTag
+        if (-not $seenTags.ContainsKey($recognizedTag)) {
+            $seenTags[$recognizedTag] = $true
+            $engines += $profileEngine
+        }
+    }
+    if ($engines.Count -eq 0) {
         Write-Output "__OCR_ERROR__: no OCR language pack available"
         exit 1
     }
 
-    # Recognize
-    $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-    $text = $result.Text
+    # Recognize with each engine until some text comes back
+    $text = ""
+    foreach ($engine in $engines) {
+        try {
+            $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+            if ($result) {
+                $lines = @()
+                if ($result.Lines) {
+                    foreach ($line in $result.Lines) {
+                        if ($line.Text -and $line.Text.Trim()) {
+                            $lines += $line.Text.Trim()
+                        }
+                    }
+                }
+                if ($lines.Count -gt 0) {
+                    $text = ($lines -join "`n")
+                    break
+                }
+                if ($result.Text) {
+                    $text = $result.Text
+                    break
+                }
+            }
+        } catch {}
+    }
 
     if ($text) {
         # Output as base64 to avoid encoding issues

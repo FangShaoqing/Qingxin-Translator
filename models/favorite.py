@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from peewee import TextField, DateTimeField, CharField, ForeignKeyField
 
-from models.database import BaseModel, db
+from models.database import BaseModel
 
 
 class FavoriteGroup(BaseModel):

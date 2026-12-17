@@ -209,9 +209,38 @@ def _typeface():
     return skia.Typeface('Microsoft YaHei')
 
 
+def _normalize_theme(theme):
+    return "dark" if theme == "dark" else "light"
+
+
+_CARD_PALETTES = {
+    "light": {
+        "bg": 0xFFFFFFFF,
+        "border": 0xFFD9A6AF,
+        "accent": 0xFFA33F4F,
+        "text": 0xFF5C5053,
+        "tooltip_text": 0xFF2B2224,
+        "dot": 0xFFD6909B,
+        "shadow_alpha": 100,
+    },
+    "dark": {
+        "bg": 0xFF2A2526,
+        "border": 0xFF8F5E68,
+        "accent": 0xFFF0A6B0,
+        "text": 0xFFCEC4C5,
+        "tooltip_text": 0xFFF3ECED,
+        "dot": 0xFFD996A2,
+        "shadow_alpha": 160,
+    },
+}
+
+
 def render_button(text="翻译", card_w=56, card_h=28, radius=8,
-                  shadow_alpha=100, shadow_blur=5):
+                  shadow_alpha=None, shadow_blur=5, theme="light"):
     """悬浮按钮卡片（逻辑尺寸，100% DPI）——返回 (BGRA字节, 宽, 高)"""
+    palette = _CARD_PALETTES[_normalize_theme(theme)]
+    if shadow_alpha is None:
+        shadow_alpha = palette["shadow_alpha"]
     pad = 11
     W, H = card_w + pad * 2, card_h + pad * 2
     surface = skia.Surface(W, H)
@@ -223,11 +252,11 @@ def render_button(text="翻译", card_w=56, card_h=28, radius=8,
     shadow.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow_blur))
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad + 2, card_w, card_h), radius, radius, shadow)
     # 卡片
-    card = skia.Paint(AntiAlias=True, Color=skia.ColorWHITE)
+    card = skia.Paint(AntiAlias=True, Color=palette["bg"])
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, card_h), radius, radius, card)
     # 边框
     border = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=1, Color=skia.ColorSetARGB(255, 232, 160, 166))
+                        StrokeWidth=1, Color=palette["border"])
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, card_h), radius, radius, border)
     # 圆点 + 文字（整体水平/垂直居中）
     tf = _typeface()
@@ -239,18 +268,22 @@ def render_button(text="翻译", card_w=56, card_h=28, radius=8,
     dot_r = 2.5
     group_w = dot_r * 2 + 6 + text_w
     start_x = pad + (card_w - group_w) / 2
-    dot = skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(255, 240, 196, 200))
+    dot = skia.Paint(AntiAlias=True, Color=palette["accent"])
     canvas.drawCircle(start_x + dot_r, pad + card_h / 2, dot_r, dot)
     baseline = pad + (card_h - (ascent + descent)) / 2 + ascent
-    text_p = skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(255, 51, 51, 51))
+    text_p = skia.Paint(AntiAlias=True, Color=palette["text"])
     canvas.drawString(text, start_x + dot_r * 2 + 6, baseline, font, text_p)
 
     image = surface.makeImageSnapshot()
     return image.tobytes(), W, H
 
 
-def render_tooltip(text, card_h=28, radius=8, shadow_alpha=80, shadow_blur=4):
+def render_tooltip(text, card_h=28, radius=8, shadow_alpha=None, shadow_blur=4,
+                   theme="light"):
     """tooltip 卡片（宽度自适应内容）——返回 (BGRA字节, 宽, 高)"""
+    palette = _CARD_PALETTES[_normalize_theme(theme)]
+    if shadow_alpha is None:
+        shadow_alpha = palette["shadow_alpha"]
     tf = _typeface()
     font = skia.Font(tf, 11)
     tw = int(font.measureText(text))
@@ -265,18 +298,18 @@ def render_tooltip(text, card_h=28, radius=8, shadow_alpha=80, shadow_blur=4):
     shadow.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow_blur))
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad + 2, card_w, card_h), radius, radius, shadow)
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, card_h), radius, radius,
-                         skia.Paint(AntiAlias=True, Color=skia.ColorWHITE))
+                         skia.Paint(AntiAlias=True, Color=palette["bg"]))
     border = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=1, Color=skia.ColorSetARGB(255, 240, 196, 200))
+                        StrokeWidth=1, Color=palette["border"])
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, card_h), radius, radius, border)
     # 圆点 + 文字（垂直居中，左对齐）
-    dot = skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(255, 240, 196, 200))
+    dot = skia.Paint(AntiAlias=True, Color=palette["dot"])
     canvas.drawCircle(pad + 12, pad + card_h / 2, 2.5, dot)
     metrics = font.getMetrics()
     ascent = -metrics.fAscent
     descent = metrics.fDescent
     baseline = pad + (card_h - (ascent + descent)) / 2 + ascent
-    text_p = skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(255, 51, 51, 51))
+    text_p = skia.Paint(AntiAlias=True, Color=palette["tooltip_text"])
     canvas.drawString(text, pad + 20, baseline, font, text_p)
 
     image = surface.makeImageSnapshot()
@@ -285,18 +318,39 @@ def render_tooltip(text, card_h=28, radius=8, shadow_alpha=80, shadow_blur=4):
 
 # ==================== 托盘菜单渲染 ====================
 
-# 菜单颜色（与 web/styles/main.css 的 CSS 变量逐项一致）
-_MENU_BG = 0xFFFFFFFF              # --background: #FFFFFF
-_MENU_BORDER_A = 128               # --border: rgba(250,218,222,0.5)
-_MENU_BORDER_RGB = (250, 218, 222)
-_MENU_BORDER_STRONG = 0xFFFADADE   # --border-strong: #FADADE（radio/check 未选边框）
-_MENU_PINK_DARK = 0xFFF0C4C8       # --pink-dark: #F0C4C8（标题/选中/hover 图标）
-_MENU_PINK_LIGHT = 0xFFFFF0F2      # --pink-light: #FFF0F2（item hover 背景）
-_MENU_TEXT = 0xFF666666            # --text-secondary（item 文字）
-_MENU_TEXT_DARK = 0xFF333333       # --text-primary（hover 文字）
-_MENU_TEXT_LIGHT = 0xFF999999      # --text-tertiary（label/图标）
-_MENU_QUIT = 0xFFD9534F            # 退出红（main.css .tray-menu-quit）
-_MENU_QUIT_HOVER = 0x14D9534F      # rgba(217,83,79,0.08)（quit hover 浅红底）
+# 菜单颜色（与 web/styles/tokens.css 的浅/深色 CSS 变量对应）
+_MENU_PALETTES = {
+    "light": {
+        "bg": 0xFFFFFFFF,
+        "border": 0xFFEBDADD,
+        "separator": 0xFFF3E7E9,
+        "border_strong": 0xFFD9A6AF,
+        "accent": 0xFFA33F4F,
+        "hover_bg": 0xFFFBF0F2,
+        "text": 0xFF5C5053,
+        "text_hover": 0xFF2B2224,
+        "text_muted": 0xFF746568,
+        "quit": 0xFFB42318,
+        "quit_hover": 0x1AB42318,
+        "on_accent": 0xFFFFFFFF,
+        "shadow_alpha": 90,
+    },
+    "dark": {
+        "bg": 0xFF2D2829,
+        "border": 0xFF3E3436,
+        "separator": 0xFF322A2C,
+        "border_strong": 0xFF8F5E68,
+        "accent": 0xFFF0A6B0,
+        "hover_bg": 0xFF352D2F,
+        "text": 0xFFCEC4C5,
+        "text_hover": 0xFFF3ECED,
+        "text_muted": 0xFFA99C9E,
+        "quit": 0xFFFF9C92,
+        "quit_hover": 0x1AFF9C92,
+        "on_accent": 0xFF2B1B1E,
+        "shadow_alpha": 150,
+    },
+}
 
 # 布局常量（按 CSS padding 计算；微软雅黑 12px 行高≈15.84、10px≈13.2 已实测）
 MENU_ITEM_H = 30     # item: 7 + 15.84 + 7
@@ -538,27 +592,29 @@ def _draw_menu_icon(canvas, icon, x, y, color):
                             x2 * scale + dx, y2 * scale + dy, paint)
 
 
-def _draw_menu_radio_check(canvas, x, y, m, checked):
+def _draw_menu_radio_check(canvas, x, y, m, checked, palette):
     """radio / check 控件（14×14）——CSS .tray-menu-radio / .tray-menu-check"""
     size = 14
+    accent = palette["accent"]
+    border_strong = palette["border_strong"]
     if m.get("radio"):
         if checked:
             stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                StrokeWidth=1.5, Color=_MENU_PINK_DARK)
+                                StrokeWidth=1.5, Color=accent)
             canvas.drawCircle(x + size / 2, y + size / 2, size / 2, stroke)
-            dot = skia.Paint(AntiAlias=True, Color=_MENU_PINK_DARK)
+            dot = skia.Paint(AntiAlias=True, Color=accent)
             canvas.drawCircle(x + size / 2, y + size / 2, size / 2 - 3, dot)  # inset 3px
         else:
             stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                StrokeWidth=1.5, Color=_MENU_BORDER_STRONG)
+                                StrokeWidth=1.5, Color=border_strong)
             canvas.drawCircle(x + size / 2, y + size / 2, size / 2, stroke)
     else:
         if checked:
-            fg = skia.Paint(AntiAlias=True, Color=_MENU_PINK_DARK)
+            fg = skia.Paint(AntiAlias=True, Color=accent)
             canvas.drawRoundRect(skia.Rect.MakeXYWH(x, y, size, size), 3, 3, fg)
-            # 白色对勾（stroke！fill 会把三点区域填成三角块）
+            # 对勾（stroke！fill 会把三点区域填成三角块）
             check_p = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                 StrokeWidth=2, Color=skia.ColorWHITE)
+                                 StrokeWidth=2, Color=palette["on_accent"])
             path = skia.Path()
             path.moveTo(x + 3.4, y + 7.2)
             path.lineTo(x + 6.2, y + 10.0)
@@ -566,7 +622,7 @@ def _draw_menu_radio_check(canvas, x, y, m, checked):
             canvas.drawPath(path, check_p)
         else:
             stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                StrokeWidth=1.5, Color=_MENU_BORDER_STRONG)
+                                StrokeWidth=1.5, Color=border_strong)
             canvas.drawRoundRect(skia.Rect.MakeXYWH(x, y, size, size), 3, 3, stroke)
 
 
@@ -605,21 +661,17 @@ def _menu_layout(menu):
 
 
 def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
-                shadow_alpha=90, shadow_blur=5):
+                shadow_alpha=None, shadow_blur=5, theme="light"):
     """渲染托盘菜单卡片——返回 (BGRA字节, 宽, 高, 各项位置)
 
-    布局与 web/tray_menu.html + web/styles/main.css 的 .tray-menu 完全一致：
-    - 容器 padding 6px（MENU_PAD），圆角 12px（--radius-lg），边框 --border
-    - header：12px #F0C4C8 标题（letter-spacing 1px）+ 底部 1px --border 分隔线
-    - item：12px #666666，hover #FFF0F2 底 + #333333 文字，圆角 8px
-    - svg 图标 14px：常态 #999999，hover #F0C4C8，quit 恒 #d9534f
-    - sub：radio/check 14px，未选 #FADADE 1.5px 边框，选中 #F0C4C8
-    - label：10px #999999（letter-spacing 1px）
-    - sep：1px --border，margin 4px 8px
-    - quit：#d9534f，hover 浅红底 rgba(217,83,79,0.08)
+    布局与 web/tray_menu.html + web/styles/tray_menu.css 的 .tray-menu 一致，
+    颜色取自 tokens.css 的浅/深色变量（theme: 'light' | 'dark'）。
 
     menu: 菜单数据列表（同 _menu_layout），hover_idx 为当前高亮项下标（-1 无）
     """
+    palette = _MENU_PALETTES[_normalize_theme(theme)]
+    if shadow_alpha is None:
+        shadow_alpha = palette["shadow_alpha"]
     rows, total_h = _menu_layout(menu)
     pad = 10  # 阴影边距
     W, H = card_w + pad * 2, total_h + pad * 2
@@ -627,14 +679,14 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorTRANSPARENT)
 
-    # 阴影 + 卡片 + 边框（--border 半透明粉）
+    # 阴影 + 卡片 + 边框
     shadow = skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(shadow_alpha, 0, 0, 0))
     shadow.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, shadow_blur))
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad + 2, card_w, total_h), radius, radius, shadow)
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, total_h), radius, radius,
-                         skia.Paint(AntiAlias=True, Color=_MENU_BG))
+                         skia.Paint(AntiAlias=True, Color=palette["bg"]))
     border = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=1, Color=skia.ColorSetARGB(_MENU_BORDER_A, *_MENU_BORDER_RGB))
+                        StrokeWidth=1, Color=palette["border"])
     canvas.drawRoundRect(skia.Rect.MakeXYWH(pad, pad, card_w, total_h), radius, radius, border)
 
     tf = _typeface()
@@ -642,9 +694,7 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
     font_item = skia.Font(tf, 12)
     font_label = skia.Font(tf, 10)
 
-    # 分隔线/边框线（--border 半透明粉）
-    sep_p = skia.Paint(AntiAlias=True,
-                       Color=skia.ColorSetARGB(_MENU_BORDER_A, *_MENU_BORDER_RGB))
+    sep_p = skia.Paint(AntiAlias=True, Color=palette["separator"])
 
     # 绘制各项（菜单内坐标 = 窗口坐标 - pad；CSS 容器 padding 6 → 菜单内 x 6..184）
     for (rtype, top, rh, idx) in rows:
@@ -662,7 +712,7 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
             m = None
         if rtype == "header" and m:
             # CSS: padding 6px 12px 8px + border-bottom 1px + margin-bottom 4px
-            text_p = skia.Paint(AntiAlias=True, Color=_MENU_PINK_DARK)
+            text_p = skia.Paint(AntiAlias=True, Color=palette["accent"])
             metrics = font_title.getMetrics()
             asc = -metrics.fAscent
             baseline = cy + 6 + asc
@@ -672,8 +722,8 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
             canvas.drawLine(pad + 6, cy + 30.5, pad + card_w - 6, cy + 30.5, sep_p)
             continue
         if rtype == "label" and m:
-            # CSS: padding 4px 12px, 10px #999999, letter-spacing 1px
-            text_p = skia.Paint(AntiAlias=True, Color=_MENU_TEXT_LIGHT)
+            # CSS: padding 4px 12px, 10px 弱化文字, letter-spacing 1px
+            text_p = skia.Paint(AntiAlias=True, Color=palette["text_muted"])
             metrics = font_label.getMetrics()
             asc = -metrics.fAscent
             baseline = cy + 4 + asc
@@ -690,7 +740,7 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
             if is_hover:
                 hover_p = skia.Paint(
                     AntiAlias=True,
-                    Color=_MENU_QUIT_HOVER if is_quit else _MENU_PINK_LIGHT)
+                    Color=palette["quit_hover"] if is_quit else palette["hover_bg"])
                 canvas.drawRoundRect(
                     skia.Rect.MakeXYWH(pad + 6, y0, card_w - 12, MENU_ITEM_H),
                     8, 8, hover_p)
@@ -698,19 +748,20 @@ def render_menu(menu, hover_idx=-1, card_w=190, radius=12,
             if is_sub:
                 # CSS: .tray-menu-sub padding-left 20 → 控件 26..40，文字 48
                 _draw_menu_radio_check(canvas, pad + 26,
-                                       y0 + (MENU_ITEM_H - 14) / 2, m, checked)
+                                       y0 + (MENU_ITEM_H - 14) / 2, m, checked, palette)
                 text_x = pad + 48
             elif m.get("icon"):
-                # CSS: svg 18..32，文字 40；常态 #999999，hover #F0C4C8，quit 恒红
-                icon_color = (_MENU_QUIT if is_quit
-                              else (_MENU_PINK_DARK if is_hover else _MENU_TEXT_LIGHT))
+                # CSS: svg 18..32，文字 40；常态弱化色，hover 强调色，quit 恒红
+                icon_color = (palette["quit"] if is_quit
+                              else (palette["accent"] if is_hover else palette["text_muted"]))
                 _draw_menu_icon(canvas, m.get("icon"), pad + 18,
                                 y0 + (MENU_ITEM_H - 14) / 2, icon_color)
                 text_x = pad + 40
             else:
                 text_x = pad + 18
-            # 文字（CSS: 12px；常态 #666666，hover #333333，quit 恒 #d9534f）
-            color = _MENU_QUIT if is_quit else (_MENU_TEXT_DARK if is_hover else _MENU_TEXT)
+            # 文字（CSS: 12px；常态次要文字，hover 主文字，quit 恒红）
+            color = (palette["quit"] if is_quit
+                     else (palette["text_hover"] if is_hover else palette["text"]))
             text_p = skia.Paint(AntiAlias=True, Color=color)
             metrics = font_item.getMetrics()
             asc = -metrics.fAscent

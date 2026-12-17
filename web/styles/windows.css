@@ -1,0 +1,272 @@
+/* Qingxin Translator - Auxiliary Window Styles (bubble/tooltip/hover) */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+    background: var(--bubble-bg);
+    overflow: hidden;
+    font-family: var(--font-sans);
+}
+
+/* ---------- Bubble (I5/U2/U4) ---------- */
+.bubble {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(160deg, var(--bubble-bg) 0%, var(--surface) 100%);
+    border: 1px solid var(--bubble-border);
+    border-radius: 10px;
+    padding: 11px 12px 8px;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: default;
+    animation: popIn 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+    overflow: hidden;
+    color: var(--text-primary);
+}
+
+@keyframes popIn {
+    from { opacity: 0; transform: scale(0.97) translateY(3px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+#bubble-source-wrap {
+    display: none;
+    width: 100%;
+    padding-left: 9px;
+    border-left: 2px solid var(--bubble-toggle);
+    margin-bottom: 8px;
+}
+
+#bubble-source-wrap.has-source { display: block; }
+
+#bubble-source {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    width: 100%;
+    max-height: 38px;
+    overflow: hidden;
+    position: relative;
+    cursor: pointer;
+}
+
+#bubble-source.expanded { max-height: none; }
+
+#bubble-source-toggle {
+    display: none;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--bubble-toggle);
+    background: none;
+    border: none;
+    padding: 2px 0 0;
+    min-height: 20px;
+    cursor: pointer;
+    align-self: flex-start;
+    font-family: inherit;
+    text-align: left;
+    line-height: 1.4;
+}
+
+#bubble-source-toggle:hover { text-decoration: underline; }
+
+#bubble-source-toggle:focus-visible {
+    outline: 2px solid var(--pink-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+#bubble-source-wrap.has-more #bubble-source-toggle { display: inline-block; }
+
+.bubble-divider {
+    display: none;
+    height: 1px;
+    background: var(--border);
+    margin: 0 0 9px;
+    flex-shrink: 0;
+}
+
+.bubble-divider.show { display: block; }
+
+#bubble-translation {
+    font-size: 14px;
+    color: var(--text-primary);
+    line-height: 1.62;
+    letter-spacing: 0.005em;
+    white-space: pre-wrap;
+    word-break: break-word;
+    width: 100%;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-right: 2px;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.bubble-error { color: var(--text-danger) !important; font-size: 13px; }
+
+.bubble-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 2px;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+}
+
+.bubble-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 27px;
+    height: 27px;
+    padding: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    transition: background-color var(--transition-fast),
+                color var(--transition-fast),
+                transform var(--transition-fast);
+}
+
+.bubble-action-btn svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.bubble-action-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.bubble-action-btn:active { transform: scale(0.94); }
+
+.bubble-action-btn:focus-visible {
+    outline: 2px solid var(--pink-accent);
+    outline-offset: 1px;
+}
+
+.bubble-action-btn:disabled { opacity: 0.45; cursor: default; }
+
+#bubble-pin { margin-left: auto; }
+
+#bubble-pin.active,
+#bubble-pin.active:hover {
+    color: var(--bubble-toggle);
+    background: var(--pink-light);
+}
+
+#bubble-speak.speaking,
+#bubble-speak.speaking:hover {
+    color: var(--bubble-toggle);
+    background: var(--pink-light);
+}
+
+#bubble-copy .icon-check { display: none; }
+#bubble-copy.copied { color: var(--text-success); }
+#bubble-copy.copied .icon-copy { display: none; }
+#bubble-copy.copied .icon-check { display: block; }
+
+/* ---------- Tray Tooltip ---------- */
+.tooltip {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bubble-bg);
+    border: 1px solid var(--bubble-border);
+    border-radius: 8px;
+    padding: 3px 8px;
+    user-select: none;
+    animation: tooltipIn 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+@keyframes tooltipIn {
+    from { opacity: 0; transform: scale(0.95) translateY(-2px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.tooltip-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--dot, var(--pink-dark));
+    flex-shrink: 0;
+}
+
+#tooltip-text {
+    font-size: 12px;
+    color: var(--text-primary);
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+/* ---------- Hover Button ---------- */
+.hover-btn {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--hover-bg);
+    border: 1px solid var(--hover-border);
+    border-radius: 8px;
+    padding: 0 10px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    animation: btnIn 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    transition: background 0.15s ease;
+    outline: none;
+}
+
+.hover-btn:hover { background: var(--pink-light); }
+.hover-btn:active { background: var(--pink-primary); }
+.hover-btn:focus-visible { outline: 2px solid var(--pink-accent); outline-offset: 1px; }
+
+@keyframes btnIn {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+.hover-btn-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+
+.hover-btn-icon svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    stroke: var(--hover-accent);
+    fill: none;
+}
+
+#hover-btn-text {
+    font-size: 12px;
+    line-height: 1;
+    color: var(--text-secondary);
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}

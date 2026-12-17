@@ -3,44 +3,48 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
     <title>青欣翻译</title>
-    <link rel="stylesheet" href="styles/main.css?v=3">
+    <link rel="stylesheet" href="styles/tokens.css?v=3">
+    <link rel="stylesheet" href="styles/components.css?v=2">
+    <link rel="stylesheet" href="styles/main.css?v=12">
 </head>
 <body>
     <!-- 标题栏 -->
     <div class="title-bar">
         <div class="nav-icons">
-            <button class="nav-btn active" data-page="translate" title="翻译">
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="nav-btn active" data-page="translate" title="翻译" aria-label="翻译">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <path d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"/>
                 </svg>
             </button>
-            <button class="nav-btn" data-page="history" title="历史记录">
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="nav-btn" data-page="history" title="历史记录" aria-label="历史记录">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <circle cx="12" cy="12" r="10"/>
                     <polyline points="12 6 12 12 16 14"/>
                 </svg>
             </button>
-            <button class="nav-btn" data-page="settings" title="设置">
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="nav-btn" data-page="settings" title="设置" aria-label="设置">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <circle cx="12" cy="12" r="3"/>
                     <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
                 </svg>
             </button>
         </div>
+        <span class="title-bar-name">青欣翻译</span>
         <div class="window-controls">
-            <button class="window-btn" id="pin-btn" title="钉住窗口">
-                <svg class="window-icon pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="window-btn qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost" id="pin-btn" title="钉住窗口" aria-label="钉住窗口">
+                <svg class="window-icon pin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <path d="M12 17v5M9 4h6v7l3 4H6l3-4V4z"/>
                 </svg>
             </button>
-            <button class="window-btn" id="minimize-btn" title="最小化">
-                <svg class="window-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="window-btn qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost" id="minimize-btn" title="最小化" aria-label="最小化">
+                <svg class="window-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <line x1="5" y1="12" x2="19" y2="12"/>
                 </svg>
             </button>
-            <button class="window-btn" id="close-btn" title="关闭">
-                <svg class="window-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <button class="window-btn qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost" id="close-btn" title="关闭" aria-label="关闭">
+                <svg class="window-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <line x1="18" y1="6" x2="6" y2="18"/>
                     <line x1="6" y1="6" x2="18" y2="18"/>
                 </svg>
@@ -52,41 +56,88 @@
     <div class="content">
         <!-- 翻译页面 -->
         <div id="translate-page" class="page active">
-            <!-- 更新提示条（悬浮在输入框右上角，不占布局空间，避免挤压输入框） -->
+            <!-- 更新提示条 -->
             <div id="update-bar" class="update-bar hidden">
                 <div class="update-bar-icon">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                         <path d="M12 16v-4M12 8h.01M22 12c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2s10 4.477 10 10z"/>
                     </svg>
                 </div>
-                <span id="update-bar-text">发现新版本</span>
-                <button id="update-bar-btn" class="update-bar-btn">安装</button>
-                <button id="update-bar-close" class="update-bar-close" title="忽略">×</button>
+                <span id="update-bar-text" class="update-bar-text">发现新版本</span>
+                <button id="update-bar-btn" class="qx-btn qx-btn-primary qx-btn-xs update-bar-btn" type="button">安装</button>
+                <button id="update-bar-close" class="qx-icon-btn qx-icon-btn-ghost qx-icon-btn-xs update-bar-close" title="忽略" aria-label="忽略更新" type="button">×</button>
+            </div>
+
+            <!-- 首次使用引导（I3：无 API Key 时显示） -->
+            <div id="onboarding-card" class="onboarding-card hidden" role="status">
+                <div class="onboarding-title">欢迎使用青欣翻译</div>
+                <div class="onboarding-text">还没有配置翻译引擎。请先填写 API Key 并测试连接，配置完成后即可开始翻译。</div>
+                <div class="onboarding-actions">
+                    <button id="onboarding-open-settings" class="qx-btn qx-btn-primary qx-btn-sm" type="button">前往设置填写 API Key</button>
+                </div>
+            </div>
+
+            <!-- 语言选择栏（I1） -->
+            <div class="lang-bar">
+                <label class="sr-only" for="source-lang">源语言</label>
+                <select id="source-lang" class="qx-select lang-select" aria-label="源语言"></select>
+                <button id="swap-langs" class="qx-icon-btn lang-swap-btn" type="button" title="互换语言" aria-label="互换源语言和目标语言">⇄</button>
+                <label class="sr-only" for="target-lang">目标语言</label>
+                <select id="target-lang" class="qx-select lang-select" aria-label="目标语言"></select>
             </div>
 
             <div class="input-area">
-                <textarea id="source-text" placeholder="请输入文本" rows="3"></textarea>
+                <textarea id="source-text" class="qx-textarea source-textarea" placeholder="请输入或粘贴待翻译文本…" rows="3" aria-label="待翻译文本"></textarea>
+                <div class="input-tools">
+                    <button id="image-file-btn" class="qx-btn qx-btn-ghost qx-btn-sm tool-chip-btn" type="button">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                            <rect x="3" y="3" width="18" height="18" rx="2"/>
+                            <circle cx="8.5" cy="8.5" r="1.5"/>
+                            <path d="M21 15l-5-5L5 21"/>
+                        </svg>
+                        选择图片
+                    </button>
+                    <input type="file" id="image-file-input" accept="image/*" class="sr-only" aria-label="选择图片文件">
+                    <button id="screenshot-btn" class="qx-btn qx-btn-ghost qx-btn-sm tool-chip-btn" type="button" title="框选屏幕区域识别并翻译">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                            <path d="M6 2v14a2 2 0 002 2h14"/>
+                            <path d="M18 22V8a2 2 0 00-2-2H2"/>
+                        </svg>
+                        截图翻译
+                    </button>
+                </div>
             </div>
             <div class="output-area" id="output-area">
                 <div class="output-inner">
                     <div class="translation-content">
-                        <div id="translated-text"></div>
+                        <div id="translated-text" aria-live="polite"></div>
                     </div>
                     <div class="translation-actions">
-                        <div class="translation-mode-wrap hidden" id="translation-mode-wrap" title="译文质量">
-                            <span class="translation-mode-slider" id="translation-mode-slider"></span>
-                            <button class="translation-mode-pill active" data-mode="literal">直译</button>
-                            <button class="translation-mode-pill" data-mode="paraphrase">意译</button>
-                            <button class="translation-mode-pill" data-mode="polish">润色</button>
+                        <div class="qx-segmented qx-segmented-sm translation-mode-wrap hidden" id="translation-mode-wrap" title="译文质量">
+                            <span class="qx-segmented-thumb translation-mode-slider" id="translation-mode-slider"></span>
+                            <button class="qx-segmented-btn translation-mode-pill active" data-mode="literal" type="button">直译</button>
+                            <button class="qx-segmented-btn translation-mode-pill" data-mode="paraphrase" type="button">意译</button>
+                            <button class="qx-segmented-btn translation-mode-pill" data-mode="polish" type="button">润色</button>
                         </div>
-                        <button class="translation-btn" id="copy-translation" title="复制">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <button class="qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost translation-btn hidden" id="retry-translation" title="重试" aria-label="重试翻译" type="button">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                <polyline points="1 4 1 10 7 10"/>
+                                <path d="M3.51 15a9 9 0 102.13-9.36L1 10"/>
+                            </svg>
+                        </button>
+                        <button class="qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost translation-btn hidden" id="stop-translation" title="停止生成" aria-label="停止生成" type="button">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                <rect x="6" y="6" width="12" height="12" rx="1"/>
+                            </svg>
+                        </button>
+                        <button class="qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost translation-btn" id="copy-translation" title="复制" aria-label="复制译文" type="button">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                                 <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
                             </svg>
                         </button>
-                        <button class="translation-btn" id="speak-translation" title="朗读">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <button class="qx-icon-btn qx-icon-btn-sm qx-icon-btn-ghost translation-btn" id="speak-translation" title="朗读" aria-label="朗读译文" type="button">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
                                 <path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/>
                             </svg>
@@ -98,9 +149,13 @@
 
         <!-- 历史记录页面 -->
         <div id="history-page" class="page">
-            <div class="search-area">
-                <input type="text" id="search-input" placeholder="搜索收藏" class="search-input">
-                <button id="clear-btn" class="clear-btn">清空</button>
+            <div class="history-toolbar">
+                <input type="text" id="search-input" placeholder="搜索历史/收藏" class="qx-input qx-input-sm search-input" aria-label="搜索历史或收藏">
+                <button id="favorites-filter-btn" class="qx-btn qx-btn-secondary qx-btn-sm filter-toggle-btn" type="button" aria-pressed="false">仅看收藏</button>
+                <select id="favorite-group-filter" class="qx-select qx-select-sm favorite-group-select" aria-label="收藏分组筛选">
+                    <option value="">全部分组</option>
+                </select>
+                <button id="clear-btn" class="qx-btn qx-btn-ghost qx-btn-sm clear-btn" type="button">清空</button>
             </div>
             <div class="history-list" id="history-list">
                 <!-- 历史记录将通过JS动态加载 -->
@@ -111,123 +166,231 @@
         <div id="settings-page" class="page">
             <div class="settings-scroll">
                 <!-- 通用设置 -->
-                <div class="settings-card">
+                <div class="settings-card qx-card">
                     <h3 class="card-title">通用</h3>
                     <div class="setting-item">
                         <span class="setting-label">自动复制译文</span>
                         <div class="setting-control">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="auto-copy" checked>
-                                <span class="slider"></span>
+                            <label class="qx-switch">
+                                <input type="checkbox" id="auto-copy" checked aria-label="自动复制译文">
+                                <span class="qx-switch-track"></span>
                             </label>
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">最小化到托盘</span>
                         <div class="setting-control">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="minimize-to-tray" checked>
-                                <span class="slider"></span>
+                            <label class="qx-switch">
+                                <input type="checkbox" id="minimize-to-tray" checked aria-label="最小化到托盘">
+                                <span class="qx-switch-track"></span>
                             </label>
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">开机自启动</span>
                         <div class="setting-control">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="launch-at-startup">
-                                <span class="slider"></span>
+                            <label class="qx-switch">
+                                <input type="checkbox" id="launch-at-startup" aria-label="开机自启动">
+                                <span class="qx-switch-track"></span>
                             </label>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">主题</span>
+                        <div class="setting-control">
+                            <div class="qx-segmented qx-segmented-sm theme-mode-group" id="theme-mode-wrap" role="group" aria-label="主题">
+                                <span class="qx-segmented-thumb" id="theme-mode-slider"></span>
+                                <button class="qx-segmented-btn theme-mode-btn" data-theme-mode="system" type="button">跟随系统</button>
+                                <button class="qx-segmented-btn theme-mode-btn" data-theme-mode="light" type="button">浅色</button>
+                                <button class="qx-segmented-btn theme-mode-btn" data-theme-mode="dark" type="button">深色</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">界面字号</span>
+                        <div class="setting-control">
+                            <select id="font-size-select" class="qx-select setting-select" aria-label="界面字号">
+                                <option value="12">小 (12px)</option>
+                                <option value="14">标准 (14px)</option>
+                                <option value="16">大 (16px)</option>
+                                <option value="18">特大 (18px)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">界面字体</span>
+                        <div class="setting-control">
+                            <select id="font-family-select" class="qx-select setting-select setting-select-wide" aria-label="界面字体">
+                                <option value="default">系统默认（鸿蒙/苹方/微软雅黑）</option>
+                                <option value="&quot;JetBrains Mono&quot;, &quot;Noto Sans SC&quot;, &quot;Microsoft YaHei&quot;, sans-serif">JetBrains Mono（Noto Sans SC）</option>
+                                <option value="&quot;Microsoft YaHei&quot;, sans-serif">微软雅黑</option>
+                                <option value="&quot;PingFang SC&quot;, sans-serif">苹方</option>
+                                <option value="&quot;Segoe UI&quot;, sans-serif">Segoe UI</option>
+                            </select>
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">划词翻译窗口样式</span>
                         <div class="setting-control">
-                            <div class="pill-group" id="selection-mode-wrap">
-                                <span class="pill-group-slider" id="selection-mode-slider"></span>
-                                <button class="pill-group-btn" data-mode="bubble">气泡</button>
-                                <button class="pill-group-btn" data-mode="window">窗口</button>
+                            <div class="qx-segmented qx-segmented-sm pill-group" id="selection-mode-wrap">
+                                <span class="qx-segmented-thumb pill-group-slider" id="selection-mode-slider"></span>
+                                <button class="qx-segmented-btn pill-group-btn" data-mode="bubble" type="button">气泡</button>
+                                <button class="qx-segmented-btn pill-group-btn" data-mode="window" type="button">窗口</button>
                             </div>
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">选中文字后显示翻译按钮</span>
                         <div class="setting-control">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="hover-btn-toggle">
-                                <span class="slider"></span>
+                            <label class="qx-switch">
+                                <input type="checkbox" id="hover-btn-toggle" aria-label="选中文字后显示翻译按钮">
+                                <span class="qx-switch-track"></span>
                             </label>
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">复制文本后自动翻译</span>
                         <div class="setting-control">
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="clipboard-auto-toggle">
-                                <span class="slider"></span>
+                            <label class="qx-switch">
+                                <input type="checkbox" id="clipboard-auto-toggle" aria-label="复制文本后自动翻译">
+                                <span class="qx-switch-track"></span>
                             </label>
                         </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">历史记录去重</span>
+                        <div class="setting-control">
+                            <label class="qx-switch">
+                                <input type="checkbox" id="history-dedupe-toggle" checked aria-label="历史记录去重">
+                                <span class="qx-switch-track"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="setting-item column">
+                        <span class="setting-label">历史记录保留期</span>
+                        <select id="history-retention-select" class="qx-select setting-select" aria-label="历史记录保留期">
+                            <option value="0">永久保留</option>
+                            <option value="7">7 天</option>
+                            <option value="30">30 天</option>
+                            <option value="90">90 天</option>
+                            <option value="365">365 天</option>
+                        </select>
+                        <span class="qx-hint hint-text">过期自动清理，收藏不受影响。</span>
                     </div>
                 </div>
 
                 <!-- 快捷键设置 -->
-                <div class="settings-card">
+                <div class="settings-card qx-card">
                     <h3 class="card-title">快捷键</h3>
                     <div class="setting-item">
                         <span class="setting-label">窗口唤醒快捷键</span>
                         <div class="setting-control">
-                            <input type="text" id="hotkey" class="hotkey-input" placeholder="点击设置" readonly>
+                            <input type="text" id="hotkey" class="qx-input hotkey-input" placeholder="点击设置" readonly aria-label="窗口唤醒快捷键">
                         </div>
                     </div>
                     <div class="setting-item">
                         <span class="setting-label">划词翻译快捷键</span>
                         <div class="setting-control">
-                            <input type="text" id="selection-hotkey" class="hotkey-input" placeholder="点击设置" readonly>
+                            <input type="text" id="selection-hotkey" class="qx-input hotkey-input" placeholder="点击设置" readonly aria-label="划词翻译快捷键">
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">截图翻译快捷键</span>
+                        <div class="setting-control">
+                            <input type="text" id="screenshot-hotkey" class="qx-input hotkey-input" placeholder="点击设置（可选）" readonly aria-label="截图翻译快捷键">
                         </div>
                     </div>
                 </div>
 
                 <!-- 翻译引擎设置 -->
-                <div class="settings-card">
+                <div class="settings-card qx-card">
                     <h3 class="card-title">翻译引擎</h3>
-                    <div class="setting-item">
-                        <span class="setting-label">API URL</span>
-                        <input type="text" id="api-url" class="setting-input" placeholder="请输入API URL">
+                    <div class="setting-item column">
+                        <label class="setting-label" for="api-url">API URL</label>
+                        <input type="text" id="api-url" class="qx-input setting-input" placeholder="https://api.deepseek.com/v1" aria-label="API URL">
                     </div>
-                    <div class="setting-item">
-                        <span class="setting-label">API Key</span>
-                        <div class="input-with-icon">
-                            <input type="password" id="api-key" class="setting-input" placeholder="请输入API Key">
-                            <button class="toggle-visibility" id="toggle-key-visibility">
-                                <svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <div class="setting-item column">
+                        <label class="setting-label" for="api-key">API Key</label>
+                        <div class="qx-input-wrap input-with-icon">
+                            <input type="password" id="api-key" class="qx-input setting-input" placeholder="请输入 API Key" aria-label="API Key">
+                            <button class="qx-input-icon-btn toggle-visibility" id="toggle-key-visibility" aria-label="显示或隐藏 API Key" type="button">
+                                <svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
                                     <circle cx="12" cy="12" r="3"/>
                                 </svg>
                             </button>
                         </div>
+                        <span id="api-key-status" class="qx-hint hint-text"></span>
                     </div>
-                    <div class="setting-item model-row">
+                    <div class="setting-item column model-row">
                         <span class="setting-label">模型名称</span>
-                        <select id="model-select" class="setting-select">
-                            <option value="">请选择模型</option>
-                        </select>
-                        <div class="model-buttons">
-                            <button id="refresh-models" class="btn-secondary">模型列表</button>
-                            <button id="test-connection" class="btn-secondary">测试连接</button>
+                        <div class="inline-form model-form">
+                            <select id="model-select" class="qx-select setting-select" aria-label="模型名称">
+                                <option value="">请选择模型</option>
+                            </select>
+                            <div class="model-buttons">
+                                <button id="refresh-models" class="qx-btn qx-btn-secondary" type="button">模型列表</button>
+                                <button id="test-connection" class="qx-btn qx-btn-secondary" type="button">测试连接</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="setting-item">
+                        <span class="setting-label">主引擎失败时降级</span>
+                        <div class="setting-control">
+                            <label class="qx-switch">
+                                <input type="checkbox" id="bing-fallback-toggle" aria-label="主引擎失败时降级到 Bing">
+                                <span class="qx-switch-track"></span>
+                            </label>
                         </div>
                     </div>
                 </div>
 
+                <!-- 术语表（F1） -->
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">术语表</h3>
+                    <div class="setting-item">
+                        <span class="setting-label">启用内置术语表</span>
+                        <div class="setting-control">
+                            <label class="qx-switch">
+                                <input type="checkbox" id="builtin-terminology-toggle" aria-label="启用内置术语表">
+                                <span class="qx-switch-track"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="setting-item column">
+                        <span class="setting-label">自定义术语</span>
+                        <div class="inline-form">
+                            <input type="text" id="term-source-input" class="qx-input setting-input" placeholder="原文，如 青欣" aria-label="术语原文">
+                            <input type="text" id="term-target-input" class="qx-input setting-input" placeholder="译文，如 Qingxin" aria-label="术语译文">
+                            <button id="term-add-btn" class="qx-btn qx-btn-secondary" type="button">添加</button>
+                        </div>
+                        <div id="term-list" class="term-list"></div>
+                    </div>
+                </div>
+
+                <!-- 收藏分组（F1） -->
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">收藏分组</h3>
+                    <div class="setting-item column">
+                        <div class="inline-form">
+                            <input type="text" id="group-name-input" class="qx-input setting-input" placeholder="新建分组名称" aria-label="新建分组名称">
+                            <button id="group-add-btn" class="qx-btn qx-btn-secondary" type="button">添加分组</button>
+                        </div>
+                        <div id="group-list" class="group-list"></div>
+                    </div>
+                </div>
+
                 <!-- 日志查看（仅开发环境显示，正式版隐藏） -->
-                <div class="settings-card" id="log-card">
+                <div class="settings-card qx-card" id="log-card">
                     <h3 class="card-title">日志</h3>
-                    <div class="setting-item" style="align-items: flex-start;">
+                    <div class="setting-item column">
                         <span class="setting-label">运行日志</span>
                         <div class="log-viewer-wrap">
                             <div class="log-toolbar">
-                                <input type="text" id="log-search" class="setting-input" placeholder="搜索日志关键词..." style="flex:1;">
-                                <button id="log-refresh" class="btn-secondary">刷新</button>
-                                <button id="log-copy" class="btn-secondary">复制</button>
+                                <input type="text" id="log-search" class="qx-input qx-input-sm setting-input log-search" placeholder="搜索日志关键词…">
+                                <button id="log-refresh" class="qx-btn qx-btn-secondary qx-btn-sm" type="button">刷新</button>
+                                <button id="log-copy" class="qx-btn qx-btn-secondary qx-btn-sm" type="button">复制</button>
+                                <button id="log-clear" class="qx-btn qx-btn-secondary qx-btn-sm" type="button">清空</button>
                             </div>
                             <div id="log-viewer" class="log-viewer"></div>
                         </div>
@@ -235,19 +398,30 @@
                 </div>
 
                 <!-- 备份与恢复 -->
-                <div class="settings-card">
+                <div class="settings-card qx-card">
                     <h3 class="card-title">备份与恢复</h3>
+                    <div class="setting-item column">
+                        <label class="setting-label" for="backup-password">备份密码（可选）</label>
+                        <input type="password" id="backup-password" class="qx-input setting-input" placeholder="留空则仅本机可恢复（DPAPI）" aria-label="备份密码">
+                        <span class="qx-hint hint-text">备份包含明文历史记录，请妥善保管。</span>
+                    </div>
                     <div class="setting-item">
                         <span class="setting-label">配置与历史记录</span>
                         <div class="model-buttons">
-                            <button id="backup-btn" class="btn-secondary">导出备份</button>
-                            <button id="restore-btn" class="btn-secondary">恢复备份</button>
+                            <button id="backup-btn" class="qx-btn qx-btn-secondary" type="button">导出备份</button>
+                            <button id="restore-btn" class="qx-btn qx-btn-secondary" type="button">恢复备份</button>
                         </div>
                     </div>
+                </div>
+
+                <!-- 版本与更新（F4） -->
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">版本与更新</h3>
                     <div class="setting-item">
-                        <span class="setting-label" style="font-size: 11px; color: var(--text-tertiary);">
-                            备份包含 API Key（加密存储）与历史记录；恢复后需重启应用生效
-                        </span>
+                        <span class="setting-label app-version-line" id="app-version">当前版本：-</span>
+                        <div class="model-buttons">
+                            <button id="check-update-btn" class="qx-btn qx-btn-secondary" type="button">检查更新</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -255,13 +429,13 @@
     </div>
 
     <!-- Toast提示 -->
-    <div id="toast" class="toast"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <!-- 自定义确认弹窗 -->
-    <div id="confirm-modal" class="modal-overlay">
-        <div class="modal-dialog">
+    <div id="confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-dialog qx-card" tabindex="-1">
             <div class="modal-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <circle cx="12" cy="12" r="10"/>
                     <line x1="12" y1="8" x2="12" y2="12"/>
                     <line x1="12" y1="16" x2="12.01" y2="16"/>
@@ -272,12 +446,72 @@
                 <div class="modal-message" id="confirm-message">确定要执行此操作吗？</div>
             </div>
             <div class="modal-actions">
-                <button class="modal-btn modal-btn-cancel" id="confirm-cancel">取消</button>
-                <button class="modal-btn modal-btn-confirm" id="confirm-ok">确定</button>
+                <button class="qx-btn qx-btn-secondary modal-btn modal-btn-cancel" id="confirm-cancel" type="button">取消</button>
+                <button class="qx-btn qx-btn-primary modal-btn modal-btn-confirm" id="confirm-ok" type="button">确定</button>
             </div>
         </div>
     </div>
 
-    <script src="scripts/app.js"></script>
+    <!-- 输入弹窗（备份密码等） -->
+    <div id="prompt-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+        <div class="modal-dialog qx-card" tabindex="-1">
+            <div class="modal-icon modal-icon-info">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                </svg>
+            </div>
+            <div class="modal-body">
+                <div class="modal-title" id="prompt-title">请输入</div>
+                <div class="modal-message" id="prompt-message"></div>
+                <input type="password" id="prompt-input" class="qx-input modal-input" aria-label="输入内容">
+            </div>
+            <div class="modal-actions">
+                <button class="qx-btn qx-btn-secondary modal-btn modal-btn-cancel" id="prompt-cancel" type="button">取消</button>
+                <button class="qx-btn qx-btn-primary modal-btn modal-btn-confirm" id="prompt-ok" type="button">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 应用内更新弹窗（下载进度 / 覆盖安装确认） -->
+    <div id="update-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="update-title" aria-describedby="update-message">
+        <div class="modal-dialog qx-card update-dialog" tabindex="-1">
+            <div class="modal-icon modal-icon-info update-modal-icon" id="update-modal-icon">
+                <svg id="update-icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+                </svg>
+                <svg id="update-icon-check" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M20 6L9 17l-5-5"/>
+                </svg>
+                <svg id="update-icon-alert" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="8" x2="12" y2="12"/>
+                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+            </div>
+            <div class="modal-body">
+                <div class="modal-title" id="update-title">发现新版本</div>
+                <div class="modal-message update-message" id="update-message"></div>
+                <div id="update-notes" class="update-notes hidden"></div>
+                <div id="update-progress" class="update-progress hidden">
+                    <div class="update-progress-track" id="update-progress-track" role="progressbar" aria-label="更新下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div class="update-progress-fill" id="update-progress-fill"></div>
+                    </div>
+                    <div class="update-progress-meta">
+                        <span id="update-progress-percent" class="update-progress-percent">0%</span>
+                        <span id="update-progress-size" class="update-progress-size"></span>
+                    </div>
+                    <div id="update-progress-status" class="update-progress-status"></div>
+                </div>
+            </div>
+            <div class="modal-actions" id="update-actions">
+                <button class="qx-btn qx-btn-secondary modal-btn" id="update-secondary-btn" type="button">稍后再说</button>
+                <button class="qx-btn qx-btn-primary modal-btn" id="update-primary-btn" type="button">下载更新</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="scripts/app.js"></script>
 </body>
 </html>
