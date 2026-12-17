@@ -12,6 +12,8 @@ build/
 data/config.json
 data/history.db
 data/logs/
+data/webview2/
+data/update_check_cache.json
 *.db
 
 # IDE
@@ -24,6 +26,7 @@ data/logs/
 
 # 安装程序输出
 installer_output/
+installer_ui/bin/
 
 # 系统文件
 Thumbs.db
