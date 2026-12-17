@@ -6,14 +6,22 @@ import { elements } from './state.js';
 import { DEFAULT_FONT_STACK } from './constants.js';
 
 let _toastTimer = null;
+let _themeTimer = null;
 
 export function showToast(message, type = 'info', duration = 3000) {
     if (!elements.toast) return;
     elements.toast.textContent = message;
-    elements.toast.className = 'toast show ' + type;
+    const wasVisible = elements.toast.classList.contains('show');
+    elements.toast.className = 'toast ' + type + ' show';
+    if (wasVisible) {
+        // Replay the enter transition when a second toast arrives mid-display.
+        elements.toast.classList.remove('show');
+        void elements.toast.offsetWidth;
+        elements.toast.classList.add('show');
+    }
     if (_toastTimer) clearTimeout(_toastTimer);
     _toastTimer = setTimeout(() => {
-        elements.toast.className = 'toast';
+        elements.toast.className = 'toast ' + type;
     }, duration);
 }
 
@@ -151,11 +159,24 @@ export function resolveTheme(theme) {
     return mode;
 }
 
+let _lastAppliedTheme = null;
+
 export function applyTheme(theme) {
     _themeMode = normalizeThemeMode(theme);
     const value = resolveTheme(_themeMode);
-    document.documentElement.dataset.theme = value;
-    document.documentElement.setAttribute('data-theme', value);
+    const root = document.documentElement;
+    const changed = _lastAppliedTheme !== null && _lastAppliedTheme !== value;
+    if (changed) {
+        root.classList.add('theme-transitioning');
+        if (_themeTimer) clearTimeout(_themeTimer);
+        _themeTimer = setTimeout(() => {
+            root.classList.remove('theme-transitioning');
+            _themeTimer = null;
+        }, 300);
+    }
+    _lastAppliedTheme = value;
+    root.dataset.theme = value;
+    root.setAttribute('data-theme', value);
 }
 
 function onSystemThemeChange() {

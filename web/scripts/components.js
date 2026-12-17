@@ -7,7 +7,7 @@
 const selectControllers = new WeakMap();
 let openController = null;
 let portalMenu = null;
-let stableViewportHeight = typeof window !== 'undefined' ? window.innerHeight : 0;
+let menuAnimToken = 0;
 
 function getPortalMenu() {
     if (portalMenu) return portalMenu;
@@ -79,8 +79,7 @@ function enhanceSelect(select) {
         activeIndex: -1,
         options: [],
         isOpen: false,
-        expandedFromHeight: null,
-        resizeToken: 0,
+        closeTimer: null,
         trigger,
         wrapper,
         nativeValue: Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value'),
@@ -95,6 +94,10 @@ function enhanceSelect(select) {
         open() {
             if (select.disabled) return;
             closeOpenSelect();
+            if (state.closeTimer) {
+                clearTimeout(state.closeTimer);
+                state.closeTimer = null;
+            }
             openController = state;
             state.isOpen = true;
             state.options = Array.from(select.options);
@@ -103,8 +106,12 @@ function enhanceSelect(select) {
             trigger.setAttribute('aria-expanded', 'true');
 
             const menu = getPortalMenu();
+            menuAnimToken += 1;
             menu.textContent = '';
             menu.hidden = false;
+            menu.classList.remove('closing');
+            menu.classList.remove('open');
+            void menu.offsetWidth;
             menu.classList.add('open');
             state.options.forEach((option, index) => {
                 const item = document.createElement('div');
@@ -131,74 +138,46 @@ function enhanceSelect(select) {
                 menu.appendChild(item);
             });
 
-            state.position(true);
+            state.position();
             menu.scrollTop = 0;
             const activeEl = menu.querySelector('.qx-select-option.active');
-            if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+            if (activeEl) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         },
-        position(allowExpand = false) {
+        position() {
             const menu = getPortalMenu();
+            const keepScroll = menu.scrollTop;
             const rect = trigger.getBoundingClientRect();
             const viewportW = window.innerWidth;
-            let viewportH = window.innerHeight;
+            const viewportH = window.innerHeight;
             const margin = 8;
             const width = Math.min(Math.max(rect.width, 132), viewportW - margin * 2);
             menu.style.width = width + 'px';
             menu.style.left = Math.max(margin, Math.min(rect.left, viewportW - width - margin)) + 'px';
             menu.style.maxHeight = 'none';
-            const naturalH = Math.min(menu.scrollHeight, 420);
+            // offsetHeight is layout height (border-box, ignores the open scale animation)
+            // and +1px keeps subpixel rounding from triggering a phantom scrollbar.
+            const naturalH = Math.min(menu.offsetHeight + 1, 420);
             const belowTop = rect.bottom + 4;
             const belowSpace = Math.max(0, viewportH - margin - belowTop);
             const aboveSpace = Math.max(0, rect.top - 4 - margin);
 
+            // Keep the menu inside the current window viewport and never resize the
+            // main window: lack of height simply scrolls inside the dropdown.
             let placement = 'below';
             let maxHeight = Math.min(naturalH, Math.max(40, belowSpace));
-
-            if (belowSpace < naturalH && aboveSpace >= naturalH) {
-                placement = 'above';
-                maxHeight = naturalH;
-            } else if (belowSpace < naturalH && allowExpand) {
-                const api = window.pywebview && window.pywebview.api;
-                const targetH = Math.ceil(belowTop + naturalH + margin);
-                const screenH = window.screen && window.screen.availHeight
-                    ? window.screen.availHeight : 0;
-                const screenY = Math.max(0, Number(window.screenY) || 0);
-                const cap = screenH > 0
-                    ? Math.min(targetH, screenH - screenY - 24)
-                    : targetH;
-                if (api && typeof api.resize === 'function' && cap > viewportH) {
-                    if (state.expandedFromHeight === null) {
-                        state.expandedFromHeight = (stableViewportHeight > 0 && stableViewportHeight <= viewportH)
-                            ? stableViewportHeight
-                            : viewportH;
-                    }
-                    try { api.resize(viewportW, cap); } catch (e) {}
-                    const token = ++state.resizeToken;
-                    setTimeout(() => {
-                        if (state.isOpen && state.resizeToken === token) {
-                            state.position(false);
-                        }
-                    }, 60);
-                    viewportH = Math.max(viewportH, cap);
-                    maxHeight = Math.min(naturalH, Math.max(40, viewportH - margin - belowTop));
-                } else if (aboveSpace > belowSpace) {
-                    placement = 'above';
-                    maxHeight = Math.min(naturalH, Math.max(40, aboveSpace));
-                } else {
-                    maxHeight = Math.min(naturalH, Math.max(40, belowSpace));
-                }
-            } else if (belowSpace < naturalH && aboveSpace > belowSpace) {
+            if (belowSpace < naturalH && aboveSpace > belowSpace) {
                 placement = 'above';
                 maxHeight = Math.min(naturalH, Math.max(40, aboveSpace));
             }
 
             menu.style.maxHeight = maxHeight + 'px';
+            menu.scrollTop = keepScroll;
             let top = placement === 'above' ? rect.top - 4 - maxHeight : belowTop;
+            const maxTop = Math.max(margin, viewportH - margin - maxHeight);
+            if (top > maxTop) top = maxTop;
             if (top < margin) top = margin;
-            if (placement === 'below' && top + maxHeight > viewportH - margin) {
-                top = Math.max(margin, viewportH - margin - maxHeight);
-            }
             menu.style.top = top + 'px';
+            menu.style.transformOrigin = placement === 'above' ? 'center bottom' : 'center top';
         },
         highlight(index) {
             if (!state.options.length) return;
@@ -219,26 +198,25 @@ function enhanceSelect(select) {
         },
         close(restoreFocus = false) {
             const menu = getPortalMenu();
-            const expandedFromHeight = state.expandedFromHeight;
-            state.expandedFromHeight = null;
-            state.resizeToken += 1;
             if (state.isOpen) {
                 state.isOpen = false;
                 wrapper.classList.remove('open');
                 trigger.setAttribute('aria-expanded', 'false');
                 menu.classList.remove('open');
-                menu.hidden = true;
-                menu.textContent = '';
+                if (menu.classList.contains('closing')) state.closeTimer && clearTimeout(state.closeTimer);
+                menu.classList.add('closing');
+                const animToken = ++menuAnimToken;
+                state.closeTimer = setTimeout(() => {
+                    state.closeTimer = null;
+                    if (state.isOpen) return;
+                    if (menuAnimToken !== animToken) return;
+                    if (openController || menu.classList.contains('open')) return;
+                    menu.classList.remove('closing');
+                    menu.hidden = true;
+                    menu.textContent = '';
+                }, 115);
             }
             if (openController === state) openController = null;
-            if (expandedFromHeight !== null) {
-                try {
-                    const api = window.pywebview && window.pywebview.api;
-                    if (api && typeof api.resize === 'function') {
-                        api.resize(window.innerWidth || 520, expandedFromHeight);
-                    }
-                } catch (e) {}
-            }
             if (restoreFocus) trigger.focus();
         }
     };
@@ -338,12 +316,15 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('resize', () => {
     if (openController) openController.position();
-    else stableViewportHeight = window.innerHeight;
 });
 
 window.addEventListener('scroll', (e) => {
     if (!openController) return;
-    if (e.target instanceof Node && openController.wrapper.contains(e.target)) return;
+    const target = e.target;
+    // Scrolling the dropdown menu itself must not re-run position(): that
+    // temporarily clears maxHeight and makes the list jump/shift sideways.
+    if (target === portalMenu || (portalMenu && target instanceof Node && portalMenu.contains(target))) return;
+    if (target instanceof Node && openController.wrapper.contains(target)) return;
     openController.position();
 }, true);
 

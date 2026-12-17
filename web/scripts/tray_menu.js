@@ -21,6 +21,17 @@
         } catch (e) {}
     };
 
+    function replayIn(node) {
+        if (!node) return;
+        node.style.animation = 'none';
+        void node.offsetWidth;
+        node.style.animation = '';
+    }
+
+    window.__playTrayMenuIn = function () {
+        replayIn(document.getElementById('tray-menu'));
+    };
+
     window.__showTrayMenu = async function () {
         try {
             if (!window.pywebview || !window.pywebview.api) return;
@@ -38,6 +49,7 @@
                 if (item) item.style.opacity = state.clipboard_enabled ? '1' : '0.5';
             }
             window.__fitTrayMenu();
+            window.__playTrayMenuIn();
         } catch (e) {}
     };
 

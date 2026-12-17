@@ -10,8 +10,18 @@ import { initHistory, loadHistory } from './history.js';
 import { initSettings, loadSettings } from './settings.js';
 import { initUpdate, checkForUpdate } from './update.js';
 import { initSelects } from './components.js';
+import { initMotion } from './motion.js';
+
+const PAGE_ORDER = ['translate', 'history', 'settings'];
 
 function switchPage(pageName) {
+    const previous = state.currentPage;
+    const fromIndex = PAGE_ORDER.indexOf(previous);
+    const toIndex = PAGE_ORDER.indexOf(pageName);
+    if (fromIndex >= 0 && toIndex >= 0 && fromIndex !== toIndex) {
+        const content = document.querySelector('.content');
+        if (content) content.dataset.pageDir = toIndex > fromIndex ? 'forward' : 'back';
+    }
     state.currentPage = pageName;
     elements.navBtns.forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.page === pageName);
@@ -95,6 +105,7 @@ async function init() {
         initUpdate();
         initSelects();
         initDrag();
+        initMotion();
         setupLayoutObservers();
         syncActivePage();
         loadSettings();

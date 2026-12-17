@@ -73,10 +73,12 @@ export function renderHistoryList(records) {
     }
 
     const fragment = document.createDocumentFragment();
-    state.historyRecords.forEach((record) => {
+    state.historyRecords.forEach((record, index) => {
         const item = document.createElement('div');
         item.className = 'history-item qx-card';
         item.dataset.id = String(record.id);
+        // Stagger the first screenful for a soft list unfold.
+        item.style.animationDelay = Math.min(index, 10) * 22 + 'ms';
 
         const header = document.createElement('div');
         header.className = 'history-item-header';

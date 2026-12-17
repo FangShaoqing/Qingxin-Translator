@@ -176,17 +176,29 @@ export function retryTranslation() {
     if (text && text.trim()) translate(text);
 }
 
+function flashCopyFeedback(btn) {
+    if (!btn) return;
+    btn.classList.remove('copied');
+    void btn.offsetWidth;
+    btn.classList.add('copied');
+    clearTimeout(btn._copyFlashTimer);
+    btn._copyFlashTimer = setTimeout(() => btn.classList.remove('copied'), 900);
+}
+
 async function copyTranslation() {
     const text = elements.translatedText.textContent;
     if (!text || text === '翻译中...' || elements.translatedText.classList.contains('error')) return;
+    const copyBtn = document.getElementById('copy-translation');
     if (navigator.clipboard && navigator.clipboard.writeText) {
         try {
             await navigator.clipboard.writeText(text);
+            flashCopyFeedback(copyBtn);
             showToast('已复制到剪贴板', 'success');
             return;
         } catch (e) {}
     }
     const r = await copyText(text);
+    if (r && r.success) flashCopyFeedback(copyBtn);
     showToast(r && r.success ? '已复制到剪贴板' : '复制失败', r && r.success ? 'success' : 'error');
 }
 
@@ -361,6 +373,10 @@ export function initTranslate() {
     if (elements.targetLang) elements.targetLang.addEventListener('change', onLangChange);
     if (elements.swapLangsBtn) {
         elements.swapLangsBtn.addEventListener('click', async () => {
+            elements.swapLangsBtn.classList.remove('spin');
+            void elements.swapLangsBtn.offsetWidth;
+            elements.swapLangsBtn.classList.add('spin');
+            setTimeout(() => elements.swapLangsBtn && elements.swapLangsBtn.classList.remove('spin'), 380);
             const src = elements.sourceLang.value;
             const tgt = elements.targetLang.value;
             const newSrc = tgt;

@@ -12,6 +12,18 @@
     }
 
     const btn = document.getElementById('hover-btn');
+
+    function replayIn(node) {
+        if (!node) return;
+        node.style.animation = 'none';
+        void node.offsetWidth;
+        node.style.animation = '';
+    }
+
+    window.__playHoverBtnIn = function () {
+        replayIn(btn);
+    };
+
     btn.addEventListener('mousedown', function (e) {
         e.preventDefault();
         e.stopPropagation();
@@ -28,7 +40,7 @@
     window.__fitHoverBtn = function () {
         try {
             if (window.pywebview && window.pywebview.api && window.pywebview.api.resize_hover_btn) {
-                window.pywebview.api.resize_hover_btn(72, 28);
+                window.pywebview.api.resize_hover_btn(56, 28);
             }
         } catch (e) {}
     };

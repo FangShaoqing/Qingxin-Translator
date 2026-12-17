@@ -483,7 +483,7 @@ export async function checkForUpdate(manual = false) {
         elements.checkUpdateBtn.textContent = '检查中...';
     }
     try {
-        const result = await callApi('check_update');
+        const result = await callApi('check_update', !!manual);
         if (result && result.has_update) {
             state.updateInfo = result;
             const text = document.getElementById('update-bar-text');

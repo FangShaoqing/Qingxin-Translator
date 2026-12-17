@@ -26,6 +26,8 @@
 
 button:focus:not(:focus-visible) { outline: none; }
 
+button { font-family: inherit; }
+
 /* ---------- Text inputs & textareas ---------- */
 .qx-input,
 .qx-textarea {
@@ -54,6 +56,7 @@ button:focus:not(:focus-visible) { outline: none; }
     font-size: inherit;
     line-height: 1.6;
     resize: none;
+    overscroll-behavior: contain;
 }
 
 .qx-input:hover,
@@ -149,10 +152,11 @@ button:focus:not(:focus-visible) { outline: none; }
     transition: background-color var(--transition-fast),
                 border-color var(--transition-fast),
                 color var(--transition-fast),
-                transform var(--transition-fast);
+                box-shadow var(--transition-fast),
+                transform var(--motion-fast) var(--ease-out);
 }
 
-.qx-btn:active:not(:disabled) { transform: translateY(1px); }
+.qx-btn:active:not(:disabled) { transform: translateY(1px) scale(0.98); }
 
 .qx-btn:disabled {
     opacity: 0.55;
@@ -236,7 +240,7 @@ button:focus:not(:focus-visible) { outline: none; }
     transition: background-color var(--transition-fast),
                 border-color var(--transition-fast),
                 color var(--transition-fast),
-                transform var(--transition-fast);
+                transform var(--motion-fast) var(--ease-out);
 }
 
 .qx-icon-btn:hover:not(:disabled) {
@@ -245,7 +249,7 @@ button:focus:not(:focus-visible) { outline: none; }
     color: var(--text-primary);
 }
 
-.qx-icon-btn:active:not(:disabled) { transform: scale(0.96); }
+.qx-icon-btn:active:not(:disabled) { transform: scale(0.92); }
 
 .qx-icon-btn:disabled {
     opacity: 0.5;
@@ -322,10 +326,13 @@ button:focus:not(:focus-visible) { outline: none; }
     cursor: pointer;
     transition: border-color var(--transition-fast),
                 background-color var(--transition-fast),
-                box-shadow var(--transition-fast);
+                box-shadow var(--transition-fast),
+                transform var(--motion-fast) var(--ease-out);
 }
 
 .qx-select-trigger:hover:not(:disabled) { border-color: var(--control-border-hover); }
+
+.qx-select-trigger:active:not(:disabled) { transform: scale(0.99); }
 
 .qx-select.open .qx-select-trigger,
 .qx-select-trigger:focus-visible {
@@ -376,6 +383,8 @@ button:focus:not(:focus-visible) { outline: none; }
     display: none;
     padding: 5px;
     overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface-elevated);
@@ -385,7 +394,27 @@ button:focus:not(:focus-visible) { outline: none; }
     font-size: 13px;
 }
 
-.qx-select-menu.open { display: block; }
+.qx-select-menu.open {
+    display: block;
+    transform-origin: center top;
+    animation: qxSelectIn 150ms var(--ease-out) both;
+}
+
+.qx-select-menu.closing {
+    display: block;
+    pointer-events: none;
+    animation: qxSelectOut 110ms var(--ease-in) forwards;
+}
+
+@keyframes qxSelectIn {
+    from { opacity: 0; transform: translateY(-5px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes qxSelectOut {
+    from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
 
 .qx-select-option {
     display: flex;
@@ -461,7 +490,11 @@ button:focus:not(:focus-visible) { outline: none; }
     border-radius: 50%;
     background: #FFFFFF;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-    transition: transform var(--transition-spring);
+    transition: transform var(--transition-spring), width var(--transition-fast);
+}
+
+.qx-switch:active .qx-switch-track::after {
+    width: 20px;
 }
 
 .qx-switch input:checked + .qx-switch-track {
@@ -470,6 +503,10 @@ button:focus:not(:focus-visible) { outline: none; }
 
 .qx-switch input:checked + .qx-switch-track::after {
     transform: translateX(20px);
+}
+
+.qx-switch input:checked:active + .qx-switch-track::after {
+    transform: translateX(18px);
 }
 
 .qx-switch input:focus-visible + .qx-switch-track {
@@ -534,10 +571,11 @@ button:focus:not(:focus-visible) { outline: none; }
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition: color var(--transition-fast);
+    transition: color var(--transition-fast), transform var(--motion-fast) var(--ease-out);
 }
 
 .qx-segmented-btn:hover { color: var(--text-primary); }
+.qx-segmented-btn:active { transform: scale(0.96); }
 .qx-segmented-btn.active { color: var(--pink-on); font-weight: 600; }
 
 /* ---------- Cards, badges, hints ---------- */
@@ -569,16 +607,26 @@ button:focus:not(:focus-visible) { outline: none; }
     line-height: 1.55;
 }
 
+@keyframes qxItemIn {
+    from { opacity: 0; transform: translateY(6px) scale(0.996); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 /* ---------- Scrollbars ---------- */
-::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb {
     background: var(--border-strong);
-    border: 2px solid transparent;
+    border: 1px solid transparent;
     border-radius: 999px;
     background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--pink-dark); background-clip: padding-box; }
+
+/* Small popup menus: keep the thumb slim so options never feel squeezed. */
+.qx-select-menu::-webkit-scrollbar { width: 5px; height: 5px; }
+.qx-select-menu::-webkit-scrollbar-thumb { border-width: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

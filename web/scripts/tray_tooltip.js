@@ -19,9 +19,20 @@
             ctx.font = style.font;
             const textWidth = ctx.measureText(text.textContent).width;
             const width = Math.max(72, Math.ceil(textWidth) + 27);
-            window.pywebview.api.resize_tray_tooltip(width, 32);
+            window.pywebview.api.resize_tray_tooltip(width, 28);
         } catch (e) {}
     }
+
+    function replayIn(node) {
+        if (!node) return;
+        node.style.animation = 'none';
+        void node.offsetWidth;
+        node.style.animation = '';
+    }
+
+    window.__playTooltipIn = function () {
+        replayIn(document.querySelector('.tooltip'));
+    };
 
     window.__setTooltip = function (text) {
         const el = document.getElementById('tooltip-text');

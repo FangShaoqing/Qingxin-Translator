@@ -4,24 +4,41 @@
 
 import { showToast } from './ui.js';
 
-export function waitForApi() {
+export function waitForApi(timeout = 5000) {
     return new Promise((resolve, reject) => {
-        const start = Date.now();
+        let settled = false;
+        let pollId = null;
+        let timerId = null;
+        const ready = () => !!(window.pywebview && window.pywebview.api);
+        const cleanup = () => {
+            window.removeEventListener('pywebviewready', onReady);
+            if (pollId !== null) clearInterval(pollId);
+            if (timerId !== null) clearTimeout(timerId);
+        };
+        const finish = (error) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (error) reject(error);
+            else resolve();
+        };
         const check = () => {
-            if (window.pywebview && window.pywebview.api) {
-                resolve();
-                return true;
-            }
-            if (Date.now() - start > 5000) {
-                reject(new Error('pywebview API timeout'));
+            if (ready()) {
+                finish();
                 return true;
             }
             return false;
         };
+        const onReady = () => {
+            if (!check()) setTimeout(check, 0);
+        };
         if (check()) return;
-        const interval = setInterval(() => {
-            if (check()) clearInterval(interval);
-        }, 100);
+        window.addEventListener('pywebviewready', onReady);
+        // 兜底轮询（频率低于旧实现，避免事件丢失时永久等待）
+        pollId = setInterval(check, 250);
+        timerId = setTimeout(() => {
+            if (!check()) finish(new Error('pywebview API timeout'));
+        }, timeout);
     });
 }
 

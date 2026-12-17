@@ -8,6 +8,10 @@
     let _lastTranslation = '';
     let _isError = false;
     let _lastContentKey = null;
+    let _dragging = false;
+    let _dragPointerId = null;
+    let _dragMoveBusy = false;
+    let _dragMoveQueued = false;
 
     function api() {
         return (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
@@ -25,6 +29,25 @@
 
     function el(id) { return document.getElementById(id); }
 
+    function replayIn(node) {
+        if (!node) return;
+        node.style.animation = 'none';
+        void node.offsetWidth;
+        node.style.animation = '';
+    }
+
+    function prefersReducedMotion() {
+        try {
+            return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    window.__playBubbleIn = function () {
+        replayIn(el('bubble'));
+    };
+
     function updateToggleLabel() {
         const toggleEl = el('bubble-source-toggle');
         toggleEl.textContent = _sourceExpanded ? '收起原文' : '展开原文';
@@ -37,6 +60,96 @@
         btn.setAttribute('aria-pressed', String(_pinned));
         btn.title = _pinned ? '取消钉住' : '钉住气泡';
         btn.setAttribute('aria-label', btn.title);
+        const bubble = el('bubble');
+        if (bubble) bubble.classList.toggle('pinned', _pinned);
+    }
+
+    function setRetryBusy(busy) {
+        const btn = el('bubble-retry');
+        if (!btn) return;
+        btn.disabled = !!busy;
+        btn.classList.toggle('retrying', !!busy);
+        btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+        btn.title = busy ? '重新翻译中…' : '重试翻译';
+        btn.setAttribute('aria-label', btn.title);
+        const bubble = el('bubble');
+        if (bubble) bubble.setAttribute('aria-busy', busy ? 'true' : 'false');
+    }
+
+    function resetDragFlags() {
+        _dragging = false;
+        _dragPointerId = null;
+        _dragMoveQueued = false;
+        document.body.classList.remove('dragging-bubble');
+    }
+
+    function requestBubbleDragMove() {
+        const a = api();
+        if (!a || !a.bubble_drag_move) return;
+        if (_dragMoveBusy) {
+            _dragMoveQueued = true;
+            return;
+        }
+        _dragMoveBusy = true;
+        let req;
+        try {
+            req = a.bubble_drag_move();
+        } catch (e) {
+            _dragMoveBusy = false;
+            return;
+        }
+        Promise.resolve(req).catch(function () {}).then(function () {
+            _dragMoveBusy = false;
+            if (_dragMoveQueued && _dragging) {
+                _dragMoveQueued = false;
+                requestBubbleDragMove();
+            }
+        });
+    }
+
+    function finishBubbleDrag() {
+        if (!_dragging) return;
+        const pointerId = _dragPointerId;
+        const bubble = el('bubble');
+        resetDragFlags();
+        if (bubble && bubble.releasePointerCapture && pointerId !== null) {
+            try { bubble.releasePointerCapture(pointerId); } catch (e) {}
+        }
+        const a = api();
+        if (a && a.bubble_drag_end) {
+            try {
+                const req = a.bubble_drag_end();
+                if (req && req.catch) req.catch(function () {});
+            } catch (e) {}
+        }
+    }
+
+    function startBubbleDrag(e) {
+        if (!_pinned || _dragging) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const a = api();
+        if (!a || !a.bubble_drag_start) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        _dragging = true;
+        _dragPointerId = e.pointerId === undefined ? null : e.pointerId;
+        document.body.classList.add('dragging-bubble');
+        const bubble = el('bubble');
+        if (bubble && bubble.setPointerCapture && e.pointerId !== undefined) {
+            try { bubble.setPointerCapture(e.pointerId); } catch (e) {}
+        }
+        try {
+            const req = a.bubble_drag_start();
+            if (req && req.then) {
+                req.then(function (r) {
+                    if (r && r.success === false) finishBubbleDrag();
+                }).catch(function () { finishBubbleDrag(); });
+            } else if (req && req.success === false) {
+                finishBubbleDrag();
+            }
+        } catch (e) {
+            finishBubbleDrag();
+        }
     }
 
     function updateSpeakUI() {
@@ -96,7 +209,8 @@
             ctx.font = sourceStyle.fontStyle + ' ' + sourceStyle.fontWeight + ' ' + sourceStyle.fontSize + ' ' + sourceStyle.fontFamily;
             const sourceW = _hasSource ? ctx.measureText(sourceEl.textContent || '').width + sourceInset : 0;
             const naturalW = Math.max(transW, sourceW) + padX + borderX + 2;
-            const width = Math.max(156, Math.min(380, Math.ceil(naturalW)));
+            const minWidth = _pinned ? 176 : 156;
+            const width = Math.max(minWidth, Math.min(380, Math.ceil(naturalW)));
             const contentWidth = Math.max(80, width - padX - borderX);
 
             bubble.style.width = width + 'px';
@@ -128,6 +242,7 @@
         }
         _lastContentKey = key;
         stopSpeech(true);
+        resetDragFlags();
 
         _isError = false;
         _lastTranslation = translation || '';
@@ -153,6 +268,7 @@
         sourceEl.classList.remove('expanded');
         _pinned = false;
         updatePinUI();
+        setRetryBusy(false);
         el('bubble-copy').style.display = '';
         el('bubble-speak').style.display = '';
         el('bubble-retry').style.display = '';
@@ -163,6 +279,7 @@
 
     window.__setBubbleError = function (message) {
         stopSpeech(true);
+        resetDragFlags();
         _isError = true;
         _lastTranslation = '';
         _lastContentKey = '\u0000error:' + String(message || '');
@@ -178,6 +295,7 @@
         _sourceExpanded = false;
         _pinned = false;
         updatePinUI();
+        setRetryBusy(false);
         el('bubble-copy').style.display = 'none';
         el('bubble-speak').style.display = 'none';
         el('bubble-retry').style.display = '';
@@ -191,8 +309,10 @@
 
     window.__onBubbleHidden = function () {
         stopSpeech(false);
+        resetDragFlags();
         _pinned = false;
         updatePinUI();
+        setRetryBusy(false);
         _sourceExpanded = false;
         el('bubble-source').classList.remove('expanded');
         updateToggleLabel();
@@ -203,7 +323,15 @@
         const wrap = el('bubble-source-wrap');
         if (!wrap.classList.contains('has-more')) return;
         _sourceExpanded = !_sourceExpanded;
-        el('bubble-source').classList.toggle('expanded', _sourceExpanded);
+        const sourceEl = el('bubble-source');
+        sourceEl.classList.toggle('expanded', _sourceExpanded);
+        if (!prefersReducedMotion() && typeof sourceEl.animate === 'function') {
+            sourceEl.animate(
+                [{ opacity: 0.35, transform: 'translateY(-4px)' },
+                 { opacity: 1, transform: 'translateY(0)' }],
+                { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+        }
         updateToggleLabel();
         fitBubbleHeight();
     });
@@ -259,18 +387,54 @@
         const a = api();
         if (!a || !a.retry_bubble) return;
         stopSpeech(true);
-        el('bubble-retry').disabled = true;
+        setRetryBusy(true);
         a.retry_bubble().then(function () {
-            el('bubble-retry').disabled = false;
-        }).catch(function () { el('bubble-retry').disabled = false; });
+            setRetryBusy(false);
+        }).catch(function () { setRetryBusy(false); });
     });
 
     el('bubble-pin').addEventListener('click', function () {
         _pinned = !_pinned;
         updatePinUI();
+        fitBubbleHeight();
+        if (!_pinned) finishBubbleDrag();
         const a = api();
         if (a && a.bubble_set_pinned) a.bubble_set_pinned(_pinned);
     });
+
+    (function initBubbleDrag() {
+        const bubbleEl = el('bubble');
+        const dragHandle = el('bubble-drag-handle');
+        if (!bubbleEl) return;
+        if (dragHandle) {
+            dragHandle.addEventListener('pointerdown', function (e) {
+                if (!_pinned) return;
+                startBubbleDrag(e);
+            });
+        }
+        bubbleEl.addEventListener('pointerdown', function (e) {
+            if (!_pinned || _dragging) return;
+            if (e.button !== undefined && e.button !== 0) return;
+            const target = e.target;
+            if (target && target.closest) {
+                if (target.closest('button, a, input, textarea, select')) return;
+                if (target.closest('#bubble-source-wrap, #bubble-translation, #bubble-drag-handle')) return;
+            }
+            startBubbleDrag(e);
+        });
+        document.addEventListener('pointermove', function (e) {
+            if (!_dragging) return;
+            if (_dragPointerId !== null && e.pointerId !== undefined && e.pointerId !== _dragPointerId) return;
+            if (e.preventDefault) e.preventDefault();
+            requestBubbleDragMove();
+        }, { passive: false });
+        document.addEventListener('pointerup', function (e) {
+            if (_dragging) finishBubbleDrag();
+        });
+        document.addEventListener('pointercancel', function (e) {
+            if (_dragging) finishBubbleDrag();
+        });
+    })();
 
     document.addEventListener('contextmenu', function (e) {
         e.preventDefault();
@@ -305,6 +469,9 @@
         updateSpeakUI();
         updateToggleLabel();
         fitBubbleHeight();
+    });
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) window.__playBubbleIn();
     });
     if (document.readyState !== 'loading') {
         loadTheme();

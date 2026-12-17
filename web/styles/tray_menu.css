@@ -1,6 +1,6 @@
 /* Qingxin Translator - Tray Menu Window */
 html, body {
-    background: var(--background);
+    background: var(--surface-elevated);
     overflow: hidden;
     margin: 0;
     padding: 0;
@@ -22,7 +22,7 @@ html, body {
     box-shadow: none;
     padding: 6px;
     z-index: 4000;
-    animation: trayMenuIn 0.15s ease;
+    animation: trayMenuIn 160ms var(--ease-out);
     user-select: none;
 }
 
@@ -63,7 +63,8 @@ html, body {
     font-size: 12.5px;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: background-color var(--transition-fast), color var(--transition-fast);
+    transition: background-color var(--transition-fast), color var(--transition-fast),
+                transform var(--motion-fast) var(--ease-out);
     white-space: nowrap;
 }
 
