@@ -82,6 +82,16 @@
     --toast-bg: #FFFFFF;
     --toast-text: #2B2224;
     --toast-border: #D9A6AF;
+
+    /* Chart categorical palette (validated: light surface #FFFFFF) */
+    --chart-1: #257de0;
+    --chart-2: #f47230;
+    --chart-3: #00b894;
+    --chart-4: #f2a600;
+    --chart-5: #ee7fac;
+    --chart-6: #008a17;
+    --chart-7: #6a4ce2;
+    --chart-8: #ec4647;
 }
 
 [data-theme="dark"] {
@@ -124,4 +134,14 @@
     --toast-bg: #352D2F;
     --toast-text: #F3ECED;
     --toast-border: #8F5E68;
+
+    /* Chart categorical palette (validated: dark surface #2D2829) */
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
+    --chart-4: #d28e05;
+    --chart-5: #e24d8b;
+    --chart-6: #0aac23;
+    --chart-7: #9887ef;
+    --chart-8: #eb6263;
 }

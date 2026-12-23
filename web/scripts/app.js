@@ -7,12 +7,13 @@ import { waitForApi, callApi } from './api.js';
 import { setupLayoutObservers, syncActivePage } from './layout.js';
 import { initTranslate } from './translate.js';
 import { initHistory, loadHistory } from './history.js';
-import { initSettings, loadSettings } from './settings.js';
+import { initBilling, loadBilling } from './billing.js';
+import { initSettings, loadSettings, setSettingsTab } from './settings.js';
 import { initUpdate, checkForUpdate } from './update.js';
 import { initSelects } from './components.js';
 import { initMotion } from './motion.js';
 
-const PAGE_ORDER = ['translate', 'history', 'settings'];
+const PAGE_ORDER = ['translate', 'history', 'billing', 'settings'];
 
 function switchPage(pageName) {
     const previous = state.currentPage;
@@ -31,7 +32,11 @@ function switchPage(pageName) {
     });
     syncActivePage();
     if (pageName === 'history') loadHistory();
-    if (pageName === 'settings') loadSettings();
+    if (pageName === 'billing') loadBilling();
+    if (pageName === 'settings') {
+        setSettingsTab('general');
+        loadSettings();
+    }
 }
 
 window.__switchPage = switchPage;
@@ -101,6 +106,7 @@ async function init() {
         bindGlobalEvents();
         initTranslate();
         initHistory();
+        initBilling();
         initSettings();
         initUpdate();
         initSelects();

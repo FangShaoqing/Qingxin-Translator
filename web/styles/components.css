@@ -416,6 +416,27 @@ button { font-family: inherit; }
     to { opacity: 0; transform: translateY(-4px) scale(0.98); }
 }
 
+.qx-select-group-label {
+    padding: 8px 10px 4px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    pointer-events: none;
+    user-select: none;
+}
+
+.qx-select-group-label:first-child {
+    padding-top: 4px;
+}
+
+.qx-select-group-label:not(:first-child) {
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+}
+
 .qx-select-option {
     display: flex;
     align-items: center;
@@ -426,7 +447,13 @@ button { font-family: inherit; }
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     cursor: pointer;
+    white-space: nowrap;
     transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.qx-select-menu.has-groups .qx-select-option {
+    font-size: 11px;
+    padding-left: 18px;
 }
 
 .qx-select-option:hover,

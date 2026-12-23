@@ -15,6 +15,13 @@ export const state = {
     favoriteGroupId: '',
     settings: {},
     hasApiKey: false,
+    providers: [],
+    providerConfigs: {},
+    liveBilling: null,
+    billingData: null,
+    billingRange: '30',
+    billingChart: 'bar',
+    billingLoading: false,
     customTerms: [],
     favoriteGroups: [],
     updateInfo: null,
@@ -33,7 +40,6 @@ export function initElements() {
     elements.clearBtn = byId('clear-btn');
     elements.historyList = byId('history-list');
     elements.autoCopy = byId('auto-copy');
-    elements.minimizeToTray = byId('minimize-to-tray');
     elements.launchAtStartup = byId('launch-at-startup');
     elements.fontSizeSelect = byId('font-size-select');
     elements.fontFamilySelect = byId('font-family-select');
@@ -42,8 +48,35 @@ export function initElements() {
     elements.screenshotHotkey = byId('screenshot-hotkey');
     elements.apiUrl = byId('api-url');
     elements.apiKey = byId('api-key');
-    elements.apiKeyStatus = byId('api-key-status');
     elements.modelSelect = byId('model-select');
+    elements.providerList = byId('provider-config-list');
+    elements.providerEditor = byId('provider-editor');
+    elements.addProviderBtn = byId('add-provider-btn');
+    elements.addProviderOptions = byId('provider-add-options');
+    elements.modelPricingCard = byId('model-pricing-card');
+    elements.modelPricingTitle = byId('model-pricing-title');
+    elements.modelPricingBody = byId('model-pricing-body');
+    elements.modelPricingNote = byId('model-pricing-note');
+    elements.providerBalanceBadge = byId('provider-balance-badge');
+    elements.providerPlanTierSelect = byId('provider-plan-tier-select');
+    elements.billingRefresh = byId('billing-refresh');
+    elements.billingRangeLabel = byId('billing-range-label');
+    elements.billingTotalCost = byId('billing-total-cost');
+    elements.billingAvgCost = byId('billing-avg-cost');
+    elements.billingTotalTokens = byId('billing-total-tokens');
+    elements.billingTokenSplit = byId('billing-token-split');
+    elements.billingTotalCalls = byId('billing-total-calls');
+    elements.billingActiveDays = byId('billing-active-days');
+    elements.billingLegend = byId('billing-legend');
+    elements.billingChartWrap = byId('billing-chart-wrap');
+    elements.billingChart = byId('billing-chart');
+    elements.billingTooltip = byId('billing-tooltip');
+    elements.billingTableWrap = byId('billing-table-wrap');
+    elements.billingTableBody = byId('billing-table-body');
+    elements.billingEmpty = byId('billing-empty');
+    elements.billingFootnoteMeta = byId('billing-footnote-meta');
+    elements.billingImport = byId('billing-import');
+    elements.billingClear = byId('billing-clear');
     elements.refreshModelsBtn = byId('refresh-models');
     elements.testConnectionBtn = byId('test-connection');
     elements.toggleKeyVisibility = byId('toggle-key-visibility');
@@ -61,6 +94,8 @@ export function initElements() {
     elements.sourceLang = byId('source-lang');
     elements.targetLang = byId('target-lang');
     elements.swapLangsBtn = byId('swap-langs');
+    elements.translateModelPicker = byId('translate-model-picker');
+    elements.translateModelSelect = byId('translate-model-select');
     elements.stopTranslation = byId('stop-translation');
     elements.retryTranslation = byId('retry-translation');
     elements.onboardingCard = byId('onboarding-card');

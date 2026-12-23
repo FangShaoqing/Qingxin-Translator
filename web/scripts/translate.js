@@ -7,7 +7,7 @@ import { callApi, copyText } from './api.js';
 import { showToast } from './ui.js';
 import { LANGUAGES, TRANSLATE_MODES, SPEECH_LANG } from './constants.js';
 import { syncTranslateWindow } from './layout.js';
-import { saveSettings } from './settings.js';
+import { saveSettings, focusModelConfig } from './settings.js';
 
 let _currentTranslateMode = 'literal';
 let _lastTargetLang = 'zh';
@@ -68,6 +68,137 @@ async function selectTranslateMode(mode) {
     if (state.isTranslating) await cancelActiveTranslation();
     const text = elements.sourceText.value;
     if (text && text.trim()) translate(text);
+}
+
+function getProviderDisplayName(pid) {
+    const provider = (state.providers || []).find((p) => p.id === pid);
+    if (provider) return provider.name;
+    if (pid === 'custom') return '自定义';
+    return pid || '未知供应商';
+}
+
+export function refreshTranslateModelPicker() {
+    const select = elements.translateModelSelect;
+    if (!select) return;
+    const wrapper = elements.translateModelPicker || select.closest('.model-picker');
+    const configs = (state.providerConfigs && typeof state.providerConfigs === 'object')
+        ? state.providerConfigs : {};
+    const order = (state.providers || []).map((p) => p.id);
+    Object.keys(configs).forEach((pid) => {
+        if (!order.includes(pid)) order.push(pid);
+    });
+    const settings = state.settings || {};
+    const activePid = settings.provider_id || 'deepseek';
+    const activeModel = settings.api_model || '';
+    select.textContent = '';
+    let optionCount = 0;
+    let activeValue = '';
+
+    order.forEach((pid) => {
+        const cfg = configs[pid];
+        if (!cfg || !cfg.has_api_key) return;
+        const models = [];
+        const seen = new Set();
+        const addModel = (raw) => {
+            const m = typeof raw === 'string' ? raw.trim() : '';
+            if (m && !seen.has(m)) {
+                seen.add(m);
+                models.push(m);
+            }
+        };
+        (Array.isArray(cfg.models) ? cfg.models : []).forEach(addModel);
+        addModel(cfg.api_model);
+        if (!models.length) return;
+        const name = getProviderDisplayName(pid);
+        const group = document.createElement('optgroup');
+        group.label = name;
+        models.forEach((model) => {
+            const option = document.createElement('option');
+            option.value = `${pid}::${model}`;
+            option.textContent = model;
+            group.appendChild(option);
+            optionCount += 1;
+            if (pid === activePid && model === activeModel) activeValue = option.value;
+        });
+        select.appendChild(group);
+    });
+
+    // Legacy fallback (settings without provider_configs projection)
+    if (!optionCount && activePid && activeModel && state.hasApiKey) {
+        const option = document.createElement('option');
+        option.value = `${activePid}::${activeModel}`;
+        option.textContent = activeModel;
+        select.appendChild(option);
+        optionCount += 1;
+        activeValue = option.value;
+    }
+
+    if (!optionCount) {
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '未配置模型';
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        select.appendChild(placeholder);
+        select.disabled = true;
+        select.title = '请先在 设置 → 翻译引擎 配置模型供应商';
+        if (wrapper) wrapper.title = select.title;
+        return;
+    }
+
+    select.disabled = false;
+    if (!activeValue) {
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '选择模型';
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        select.insertBefore(placeholder, select.firstChild);
+        select.value = '';
+    } else {
+        select.value = activeValue;
+    }
+    const activeLabel = activeValue
+        ? `${getProviderDisplayName(activePid)} · ${activeModel}`
+        : '选择翻译模型';
+    select.title = `翻译模型：${activeLabel}`;
+    if (wrapper) wrapper.title = `翻译模型：${activeLabel}`;
+}
+
+async function onTranslateModelChange() {
+    const select = elements.translateModelSelect;
+    const raw = select ? select.value : '';
+    const sep = raw.indexOf('::');
+    if (sep <= 0) return;
+    const pid = raw.slice(0, sep);
+    const model = raw.slice(sep + 2);
+    if (!pid || !model) return;
+    select.disabled = true;
+    let result;
+    try {
+        result = await callApi('select_model', pid, model);
+    } finally {
+        if (elements.translateModelSelect) elements.translateModelSelect.disabled = false;
+    }
+    if (!result || !result.success) {
+        showToast((result && result.error) || '切换模型失败', 'error');
+        refreshTranslateModelPicker();
+        return;
+    }
+    if (result.settings) {
+        state.settings = result.settings;
+        state.providerConfigs = (result.settings.provider_configs && typeof result.settings.provider_configs === 'object')
+            ? result.settings.provider_configs : state.providerConfigs;
+        state.hasApiKey = !!result.settings.has_api_key;
+    } else if (state.settings) {
+        state.settings.provider_id = pid;
+        state.settings.api_model = model;
+    }
+    updateOnboardingFromSettings(state.settings);
+    refreshTranslateModelPicker();
+    if (state.isTranslating) await cancelActiveTranslation();
+    const providerName = result.provider_name || getProviderDisplayName(pid);
+    showToast(`已切换为 ${providerName} · ${model}`, 'success', 2200);
 }
 
 function _finishUI() {
@@ -410,11 +541,15 @@ export function initTranslate() {
         });
     }
     if (elements.screenshotBtn) elements.screenshotBtn.addEventListener('click', screenshotTranslate);
+    if (elements.translateModelSelect) {
+        elements.translateModelSelect.addEventListener('change', onTranslateModelChange);
+    }
+    refreshTranslateModelPicker();
     const onboardingBtn = document.getElementById('onboarding-open-settings');
     if (onboardingBtn) {
         onboardingBtn.addEventListener('click', () => {
             if (typeof window.__switchPage === 'function') window.__switchPage('settings');
-            if (elements.apiKey) elements.apiKey.focus();
+            focusModelConfig();
         });
     }
 }

@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
     <title>青欣翻译</title>
-    <link rel="stylesheet" href="styles/tokens.css?v=4">
-    <link rel="stylesheet" href="styles/components.css?v=4">
-    <link rel="stylesheet" href="styles/main.css?v=14">
+    <link rel="stylesheet" href="styles/tokens.css?v=5">
+    <link rel="stylesheet" href="styles/components.css?v=7">
+    <link rel="stylesheet" href="styles/main.css?v=23">
+    <link rel="stylesheet" href="styles/billing.css?v=13">
 </head>
 <body>
     <!-- 标题栏 -->
@@ -22,6 +23,11 @@
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                     <circle cx="12" cy="12" r="10"/>
                     <polyline points="12 6 12 12 16 14"/>
+                </svg>
+            </button>
+            <button class="nav-btn" data-page="billing" title="模型计费" aria-label="模型计费">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 20V11M10 20V4M16 20v-6M22 20H2"/>
                 </svg>
             </button>
             <button class="nav-btn" data-page="settings" title="设置" aria-label="设置">
@@ -105,6 +111,14 @@
                         </svg>
                         截图翻译
                     </button>
+                    <div class="model-picker" id="translate-model-picker" title="选择翻译模型">
+                        <svg class="model-picker-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>
+                            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                            <line x1="12" y1="22.08" x2="12" y2="12"/>
+                        </svg>
+                        <select id="translate-model-select" class="model-picker-select" aria-label="翻译模型"></select>
+                    </div>
                 </div>
             </div>
             <div class="output-area" id="output-area">
@@ -162,30 +176,115 @@
             </div>
         </div>
 
+        <!-- 模型计费页面 -->
+        <div id="billing-page" class="page">
+            <div class="billing-scroll">
+                <div class="billing-heading">
+                    <div class="billing-heading-text">
+                        <h2 class="billing-title">模型计费</h2>
+                        <p class="billing-subtitle" id="billing-range-label">近 30 天 · 北京时间</p>
+                    </div>
+                    <button id="billing-refresh" class="qx-btn qx-btn-secondary qx-btn-sm billing-refresh-btn" type="button" title="刷新计费数据" aria-label="刷新计费数据">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                            <path d="M21 3v5h-5"/>
+                            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+                            <path d="M8 16H3v5"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="billing-summary" aria-label="计费概览">
+                    <div class="billing-stat billing-stat-primary qx-card">
+                        <span class="billing-stat-label" id="billing-total-cost-label">总费用</span>
+                        <span class="billing-stat-value" id="billing-total-cost">¥0.00</span>
+                        <span class="billing-stat-sub" id="billing-avg-cost">日均 ¥0.00</span>
+                    </div>
+                    <div class="billing-stat qx-card">
+                        <span class="billing-stat-label">总 Token</span>
+                        <span class="billing-stat-value" id="billing-total-tokens">0</span>
+                        <span class="billing-stat-sub" id="billing-token-split">输入 0 · 输出 0</span>
+                    </div>
+                    <div class="billing-stat qx-card">
+                        <span class="billing-stat-label">调用次数</span>
+                        <span class="billing-stat-value" id="billing-total-calls">0</span>
+                        <span class="billing-stat-sub" id="billing-active-days">0 天有记录</span>
+                    </div>
+                </div>
+
+                <div class="billing-card qx-card">
+                    <div class="billing-toolbar">
+                        <div class="billing-toolbar-left">
+                            <span class="billing-chart-title" id="billing-chart-title">每日费用（元）</span>
+                            <div class="qx-segmented qx-segmented-sm billing-chart-switch" id="billing-chart-switch" role="group" aria-label="展示方式">
+                                <span class="qx-segmented-thumb" id="billing-chart-slider"></span>
+                                <button class="qx-segmented-btn active" data-chart="bar" type="button">柱形图</button>
+                                <button class="qx-segmented-btn" data-chart="line" type="button">折线图</button>
+                                <button class="qx-segmented-btn" data-chart="table" type="button">表格</button>
+                            </div>
+                        </div>
+                        <div class="qx-segmented qx-segmented-sm billing-range-switch" id="billing-range-wrap" role="group" aria-label="时间范围">
+                            <span class="qx-segmented-thumb" id="billing-range-slider"></span>
+                            <button class="qx-segmented-btn" data-range="7" type="button">近7天</button>
+                            <button class="qx-segmented-btn active" data-range="30" type="button">近30天</button>
+                            <button class="qx-segmented-btn" data-range="all" type="button">全部</button>
+                        </div>
+                    </div>
+                    <div class="billing-legend" id="billing-legend" aria-label="模型图例"></div>
+                    <div class="billing-chart-wrap" id="billing-chart-wrap">
+                        <div class="billing-chart" id="billing-chart" role="img" aria-label="模型每日费用趋势图"></div>
+                        <div class="billing-tooltip" id="billing-tooltip" hidden aria-hidden="true"></div>
+                    </div>
+                    <div class="billing-table-wrap hidden" id="billing-table-wrap">
+                        <table class="billing-table" aria-label="模型计费明细">
+                            <thead>
+                                <tr>
+                                    <th scope="col">日期</th>
+                                    <th scope="col">模型</th>
+                                    <th scope="col" class="num">调用</th>
+                                    <th scope="col" class="num">输入</th>
+                                    <th scope="col" class="num">缓存命中</th>
+                                    <th scope="col" class="num">输出</th>
+                                    <th scope="col" class="num" id="billing-table-cost-label">费用</th>
+                                </tr>
+                            </thead>
+                            <tbody id="billing-table-body"></tbody>
+                        </table>
+                    </div>
+                    <div class="billing-empty hidden" id="billing-empty">
+                        <svg class="billing-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 20V11M10 20V4M16 20v-6M22 20H2"/>
+                        </svg>
+                        <div class="billing-empty-title">该时间范围内暂无计费数据</div>
+                        <div class="billing-empty-hint">完成一次翻译后会自动记录；旧翻译记录可通过下方“导入历史估算”补录。</div>
+                    </div>
+                </div>
+
+                <div class="billing-footnote">
+                    <span class="billing-footnote-meta" id="billing-footnote-meta"></span>
+                    <div class="billing-footnote-actions">
+                        <button id="billing-import" class="qx-btn qx-btn-ghost qx-btn-xs billing-import-btn" type="button" title="按当前模型价格估算旧翻译历史费用（仅供参考）">导入历史估算</button>
+                        <button id="billing-clear" class="qx-btn qx-btn-ghost qx-btn-xs billing-clear-btn" type="button">清空记录</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- 设置页面 -->
         <div id="settings-page" class="page">
+            <div class="qx-segmented qx-segmented-sm settings-tabs" id="settings-tabs" role="tablist" aria-label="设置分类">
+                <span class="qx-segmented-thumb" id="settings-tabs-slider"></span>
+                <button id="settings-tab-general" class="qx-segmented-btn settings-tab-btn active" data-settings-tab="general" role="tab" aria-selected="true" aria-controls="settings-panel-general" tabindex="0" type="button">通用</button>
+                <button id="settings-tab-hotkeys" class="qx-segmented-btn settings-tab-btn" data-settings-tab="hotkeys" role="tab" aria-selected="false" aria-controls="settings-panel-hotkeys" tabindex="-1" type="button">快捷键</button>
+                <button id="settings-tab-engine" class="qx-segmented-btn settings-tab-btn" data-settings-tab="engine" role="tab" aria-selected="false" aria-controls="settings-panel-engine" tabindex="-1" type="button">模型配置</button>
+                <button id="settings-tab-terms" class="qx-segmented-btn settings-tab-btn" data-settings-tab="terms" role="tab" aria-selected="false" aria-controls="settings-panel-terms" tabindex="-1" type="button">术语与收藏</button>
+                <button id="settings-tab-backup" class="qx-segmented-btn settings-tab-btn" data-settings-tab="backup" role="tab" aria-selected="false" aria-controls="settings-panel-backup" tabindex="-1" type="button">备份与更新</button>
+            </div>
             <div class="settings-scroll">
+                <div class="settings-tab-panel active" id="settings-panel-general" data-settings-tab-panel="general" role="tabpanel" aria-labelledby="settings-tab-general">
                 <!-- 通用设置 -->
                 <div class="settings-card qx-card">
-                    <h3 class="card-title">通用</h3>
-                    <div class="setting-item">
-                        <span class="setting-label">自动复制译文</span>
-                        <div class="setting-control">
-                            <label class="qx-switch">
-                                <input type="checkbox" id="auto-copy" checked aria-label="自动复制译文">
-                                <span class="qx-switch-track"></span>
-                            </label>
-                        </div>
-                    </div>
-                    <div class="setting-item">
-                        <span class="setting-label">最小化到托盘</span>
-                        <div class="setting-control">
-                            <label class="qx-switch">
-                                <input type="checkbox" id="minimize-to-tray" checked aria-label="最小化到托盘">
-                                <span class="qx-switch-track"></span>
-                            </label>
-                        </div>
-                    </div>
+                    <h3 class="card-title">系统设置</h3>
                     <div class="setting-item">
                         <span class="setting-label">开机自启动</span>
                         <div class="setting-control">
@@ -195,6 +294,20 @@
                             </label>
                         </div>
                     </div>
+                    <div class="setting-item">
+                        <span class="setting-label">关闭窗口行为</span>
+                        <div class="setting-control">
+                            <div class="qx-segmented qx-segmented-sm close-behavior-group" id="close-behavior-wrap" role="group" aria-label="关闭窗口行为">
+                                <span class="qx-segmented-thumb" id="close-behavior-slider"></span>
+                                <button class="qx-segmented-btn close-behavior-btn" data-minimize="false" type="button">退出应用</button>
+                                <button class="qx-segmented-btn close-behavior-btn active" data-minimize="true" type="button">最小化到托盘</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">外观设置</h3>
                     <div class="setting-item">
                         <span class="setting-label">主题</span>
                         <div class="setting-control">
@@ -209,7 +322,7 @@
                     <div class="setting-item">
                         <span class="setting-label">界面字号</span>
                         <div class="setting-control">
-                            <select id="font-size-select" class="qx-select setting-select" aria-label="界面字号">
+                            <select id="font-size-select" class="qx-select setting-select setting-select-auto" aria-label="界面字号">
                                 <option value="12">小 (12px)</option>
                                 <option value="14">标准 (14px)</option>
                                 <option value="16">大 (16px)</option>
@@ -220,9 +333,9 @@
                     <div class="setting-item">
                         <span class="setting-label">界面字体</span>
                         <div class="setting-control">
-                            <select id="font-family-select" class="qx-select setting-select setting-select-wide" aria-label="界面字体">
-                                <option value="default">系统默认（鸿蒙/苹方/微软雅黑）</option>
-                                <option value="&quot;JetBrains Mono&quot;, &quot;Noto Sans SC&quot;, &quot;Microsoft YaHei&quot;, sans-serif">JetBrains Mono（Noto Sans SC）</option>
+                            <select id="font-family-select" class="qx-select setting-select setting-select-auto" aria-label="界面字体">
+                                <option value="default">系统默认</option>
+                                <option value="&quot;JetBrains Mono&quot;, &quot;Noto Sans SC&quot;, &quot;Microsoft YaHei&quot;, sans-serif">JetBrains Mono</option>
                                 <option value="&quot;Microsoft YaHei&quot;, sans-serif">微软雅黑</option>
                                 <option value="&quot;PingFang SC&quot;, sans-serif">苹方</option>
                                 <option value="&quot;Segoe UI&quot;, sans-serif">Segoe UI</option>
@@ -239,6 +352,10 @@
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">翻译行为</h3>
                     <div class="setting-item">
                         <span class="setting-label">选中文字后显示翻译按钮</span>
                         <div class="setting-control">
@@ -258,6 +375,19 @@
                         </div>
                     </div>
                     <div class="setting-item">
+                        <span class="setting-label">自动复制译文</span>
+                        <div class="setting-control">
+                            <label class="qx-switch">
+                                <input type="checkbox" id="auto-copy" checked aria-label="自动复制译文">
+                                <span class="qx-switch-track"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-card qx-card">
+                    <h3 class="card-title">历史记录</h3>
+                    <div class="setting-item">
                         <span class="setting-label">历史记录去重</span>
                         <div class="setting-control">
                             <label class="qx-switch">
@@ -267,18 +397,24 @@
                         </div>
                     </div>
                     <div class="setting-item column">
-                        <span class="setting-label">历史记录保留期</span>
-                        <select id="history-retention-select" class="qx-select setting-select" aria-label="历史记录保留期">
-                            <option value="0">永久保留</option>
-                            <option value="7">7 天</option>
-                            <option value="30">30 天</option>
-                            <option value="90">90 天</option>
-                            <option value="365">365 天</option>
-                        </select>
+                        <div class="setting-inline-row">
+                            <span class="setting-label">历史记录保留期</span>
+                            <div class="setting-control">
+                                <select id="history-retention-select" class="qx-select setting-select setting-select-auto" aria-label="历史记录保留期">
+                                    <option value="0">永久保留</option>
+                                    <option value="7">7 天</option>
+                                    <option value="30">30 天</option>
+                                    <option value="90">90 天</option>
+                                    <option value="365">365 天</option>
+                                </select>
+                            </div>
+                        </div>
                         <span class="qx-hint hint-text">过期自动清理，收藏不受影响。</span>
                     </div>
                 </div>
 
+                </div>
+                <div class="settings-tab-panel" id="settings-panel-hotkeys" data-settings-tab-panel="hotkeys" role="tabpanel" aria-labelledby="settings-tab-hotkeys">
                 <!-- 快捷键设置 -->
                 <div class="settings-card qx-card">
                     <h3 class="card-title">快捷键</h3>
@@ -302,39 +438,11 @@
                     </div>
                 </div>
 
-                <!-- 翻译引擎设置 -->
-                <div class="settings-card qx-card">
-                    <h3 class="card-title">翻译引擎</h3>
-                    <div class="setting-item column">
-                        <label class="setting-label" for="api-url">API URL</label>
-                        <input type="text" id="api-url" class="qx-input setting-input" placeholder="https://api.deepseek.com/v1" aria-label="API URL">
-                    </div>
-                    <div class="setting-item column">
-                        <label class="setting-label" for="api-key">API Key</label>
-                        <div class="qx-input-wrap input-with-icon">
-                            <input type="password" id="api-key" class="qx-input setting-input" placeholder="请输入 API Key" aria-label="API Key">
-                            <button class="qx-input-icon-btn toggle-visibility" id="toggle-key-visibility" aria-label="显示或隐藏 API Key" type="button">
-                                <svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-                                    <circle cx="12" cy="12" r="3"/>
-                                </svg>
-                            </button>
-                        </div>
-                        <span id="api-key-status" class="qx-hint hint-text"></span>
-                    </div>
-                    <div class="setting-item column model-row">
-                        <span class="setting-label">模型名称</span>
-                        <div class="inline-form model-form">
-                            <select id="model-select" class="qx-select setting-select" aria-label="模型名称">
-                                <option value="">请选择模型</option>
-                            </select>
-                            <div class="model-buttons">
-                                <button id="refresh-models" class="qx-btn qx-btn-secondary" type="button">模型列表</button>
-                                <button id="test-connection" class="qx-btn qx-btn-secondary" type="button">测试连接</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="setting-item">
+                </div>
+                <div class="settings-tab-panel" id="settings-panel-engine" data-settings-tab-panel="engine" role="tabpanel" aria-labelledby="settings-tab-engine">
+                <!-- 模型配置 -->
+                <div class="settings-card qx-card model-config-card">
+                    <div class="setting-item provider-fallback-row">
                         <span class="setting-label">主引擎失败时降级</span>
                         <div class="setting-control">
                             <label class="qx-switch">
@@ -343,8 +451,58 @@
                             </label>
                         </div>
                     </div>
+                    <div class="provider-config-list" id="provider-config-list"></div>
+                    <div class="provider-editor hidden" id="provider-editor">
+                        <div class="setting-item column">
+                            <label class="setting-label" for="api-url">Base URL</label>
+                            <input type="text" id="api-url" class="qx-input setting-input" placeholder="https://api.deepseek.com/v1" aria-label="Base URL">
+                        </div>
+                        <div class="setting-item column">
+                            <label class="setting-label" for="api-key">API Key</label>
+                            <div class="qx-input-wrap input-with-icon">
+                                <input type="password" id="api-key" class="qx-input setting-input" placeholder="请输入 API Key" aria-label="API Key">
+                                <button class="qx-input-icon-btn toggle-visibility" id="toggle-key-visibility" aria-label="显示或隐藏 API Key" type="button">
+                                    <svg class="eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                        <circle cx="12" cy="12" r="3"/>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="setting-item column model-row">
+                            <span class="setting-label">模型名称</span>
+                            <div class="inline-form model-form">
+                                <select id="model-select" class="qx-select setting-select" aria-label="模型名称">
+                                    <option value="">请选择模型</option>
+                                </select>
+                                <div class="model-buttons">
+                                    <button id="refresh-models" class="qx-btn qx-btn-secondary" type="button">刷新模型与计费</button>
+                                    <button id="test-connection" class="qx-btn qx-btn-secondary" type="button">测试连接</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="model-pricing-panel" id="model-pricing-card">
+                            <div class="model-pricing-head">
+                                <span class="model-pricing-title" id="model-pricing-title">模型计费详情</span>
+                                <span class="model-pricing-balance hidden" id="provider-balance-badge"></span>
+                                <select class="model-pricing-tier-select hidden" id="provider-plan-tier-select" aria-label="套餐档位"></select>
+                            </div>
+                            <div class="model-pricing-body" id="model-pricing-body"></div>
+                            <div class="model-pricing-note" id="model-pricing-note"></div>
+                        </div>
+                    </div>
+                    <div class="provider-add-section">
+                        <button type="button" class="provider-add-row" id="add-provider-btn" aria-expanded="false" aria-controls="provider-add-options">
+                            <span class="provider-add-plus" aria-hidden="true">+</span>
+                            <span class="provider-add-label">添加模型供应商</span>
+                            <span class="provider-add-chevron" aria-hidden="true"></span>
+                        </button>
+                        <div class="provider-add-options hidden" id="provider-add-options"></div>
+                    </div>
                 </div>
 
+                </div>
+                <div class="settings-tab-panel" id="settings-panel-terms" data-settings-tab-panel="terms" role="tabpanel" aria-labelledby="settings-tab-terms">
                 <!-- 术语表（F1） -->
                 <div class="settings-card qx-card">
                     <h3 class="card-title">术语表</h3>
@@ -380,6 +538,8 @@
                     </div>
                 </div>
 
+                </div>
+                <div class="settings-tab-panel" id="settings-panel-backup" data-settings-tab-panel="backup" role="tabpanel" aria-labelledby="settings-tab-backup">
                 <!-- 日志查看（仅开发环境显示，正式版隐藏） -->
                 <div class="settings-card qx-card" id="log-card">
                     <h3 class="card-title">日志</h3>
@@ -423,6 +583,7 @@
                             <button id="check-update-btn" class="qx-btn qx-btn-secondary" type="button">检查更新</button>
                         </div>
                     </div>
+                </div>
                 </div>
             </div>
         </div>

@@ -29,6 +29,7 @@ export const TRANSLATE_MODES = {
 export const PAGE_SIZES = {
     translate: { width: 520, height: 240 },
     history: { width: 520, height: 500 },
+    billing: { width: 640, height: 600 },
     settings: { width: 520, height: 540 },
 };
 

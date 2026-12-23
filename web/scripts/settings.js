@@ -11,11 +11,48 @@ import { DEFAULT_FONT_STACK } from './constants.js';
 import { loadFavoriteGroups } from './history.js';
 import {
     setLanguageSelects, updateOnboardingFromSettings, updateTranslateModeHighlight,
+    refreshTranslateModelPicker,
 } from './translate.js';
+import {
+    formatPlanLabel, formatQuotaPercent, renderQuotaUsage,
+} from './quota.js';
+import { refreshSelect } from './components.js';
 
+const SETTINGS_TABS = ['general', 'hotkeys', 'engine', 'terms', 'backup'];
 let _currentSelectionMode = 'bubble';
 let _currentThemeMode = 'light';
 let _saveTimers = {};
+let _modelsReqSeq = 0;
+let _liveBillingByProvider = {};
+let _expandedProviderId = '';
+let _addProviderOpen = false;
+let _renderedProviderKey = '';
+let _closeBehaviorMinimize = true;
+const _pendingKeyPids = new Set();
+
+export function setSettingsTab(tab) {
+    if (!SETTINGS_TABS.includes(tab)) tab = 'general';
+    document.querySelectorAll('.settings-tab-btn').forEach((btn) => {
+        const active = btn.dataset.settingsTab === tab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll('.settings-tab-panel').forEach((panel) => {
+        panel.classList.toggle('active', panel.dataset.settingsTabPanel === tab);
+        panel.setAttribute('aria-hidden', panel.dataset.settingsTabPanel === tab ? 'false' : 'true');
+    });
+    const scroll = document.querySelector('.settings-scroll');
+    if (scroll) scroll.scrollTop = 0;
+    requestAnimationFrame(() => {
+        positionSegmentedSlider('settings-tabs', 'settings-tabs-slider', '.settings-tab-btn.active');
+        if (tab === 'general') {
+            updateThemeModeHighlight();
+            updateSelectionModeHighlight();
+            updateCloseBehaviorHighlight();
+        }
+    });
+}
 
 function positionSegmentedSlider(wrapId, sliderId, activeSelector) {
     const slider = document.getElementById(sliderId);
@@ -56,6 +93,28 @@ async function selectSelectionMode(mode) {
     await saveSettings({ selection_display_mode: mode }, true);
 }
 
+function updateCloseBehaviorHighlight(minimize) {
+    if (typeof minimize === 'boolean') _closeBehaviorMinimize = minimize;
+    document.querySelectorAll('.close-behavior-btn').forEach((btn) => {
+        const active = (btn.dataset.minimize === 'true') === _closeBehaviorMinimize;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    positionSegmentedSlider('close-behavior-wrap', 'close-behavior-slider', '.close-behavior-btn.active');
+}
+
+async function selectCloseBehavior(minimize) {
+    if (typeof minimize !== 'boolean' || minimize === _closeBehaviorMinimize) return;
+    const previous = _closeBehaviorMinimize;
+    _closeBehaviorMinimize = minimize;
+    updateCloseBehaviorHighlight();
+    const res = await saveSettings({ minimize_to_tray: minimize }, true);
+    if (!res || !res.success) {
+        _closeBehaviorMinimize = previous;
+        updateCloseBehaviorHighlight();
+    }
+}
+
 export async function saveSettings(fields = {}, showNotification = false) {
     if (!fields || Object.keys(fields).length === 0) return { success: true };
     try {
@@ -71,9 +130,6 @@ export async function saveSettings(fields = {}, showNotification = false) {
         }
         if ('api_key' in fields && fields.api_key) {
             state.hasApiKey = true;
-            if (elements.apiKeyStatus) {
-                elements.apiKeyStatus.textContent = 'API Key 已保存';
-            }
         }
         if (showNotification) showToast('设置已保存', 'success');
         return result;
@@ -84,61 +140,803 @@ export async function saveSettings(fields = {}, showNotification = false) {
     }
 }
 
-async function refreshModels(selectModel = null, opts = {}) {
-    const silent = !!opts.silent;
-    const apiUrl = elements.apiUrl ? elements.apiUrl.value.trim() : '';
-    const apiKey = elements.apiKey ? elements.apiKey.value : '';
-    if (!apiUrl) return;
-    const previousModel = elements.modelSelect.value;
-    try {
-        const result = await callApi('get_models', apiUrl, apiKey);
-        if (result && result.success && result.models) {
-            elements.modelSelect.textContent = '';
+function providerById(id) {
+    return (state.providers || []).find((p) => p.id === id) || null;
+}
+
+function findModelPricing(providerId, modelId) {
+    const provider = providerById(providerId);
+    if (!provider || provider.is_custom || !modelId) return null;
+    const live = state.liveBilling;
+    const source = (live && live.provider_id === providerId) ? live : provider;
+    const models = source.models || {};
+    const aliases = source.aliases || {};
+    let canonical = Object.prototype.hasOwnProperty.call(models, modelId) ? modelId : null;
+    if (!canonical) {
+        const lower = String(modelId).toLowerCase();
+        canonical = Object.keys(models).find((k) => k.toLowerCase() === lower) || null;
+        if (!canonical) {
+            const aliasKey = Object.keys(aliases).find((k) => k.toLowerCase() === lower);
+            if (aliasKey && models[aliases[aliasKey]]) canonical = aliases[aliasKey];
+        }
+    }
+    if (!canonical) return null;
+    return {
+        ...models[canonical],
+        provider_id: provider.id,
+        provider_name: provider.name,
+        model: canonical,
+        pricing_url: source.pricing_url || provider.pricing_url || '',
+        pricing_updated: source.pricing_updated || provider.pricing_updated || '',
+        peak_policy: source.peak_policy || provider.peak_policy || '',
+    };
+}
+
+function currencySymbol(currency) {
+    const cur = String(currency || 'CNY').toUpperCase();
+    if (cur === 'CNY') return '¥';
+    if (cur === 'USD') return '$';
+    return cur + ' ';
+}
+
+function formatRate(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    return String(Number(n.toFixed(4)));
+}
+
+function formatBalance(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '0.00';
+    return n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function providerConfig(providerId) {
+    const configs = state.providerConfigs || {};
+    return configs[providerId] || null;
+}
+
+function providerHasKey(providerId) {
+    const cfg = providerConfig(providerId);
+    if (cfg) return !!cfg.has_api_key;
+    return !!(state.settings && state.settings.provider_id === providerId && state.hasApiKey);
+}
+
+function providerMaskedKey(providerId) {
+    const cfg = providerConfig(providerId);
+    if (cfg && cfg.has_api_key) return cfg.api_key_masked || '••••••••';
+    if (state.settings && state.settings.provider_id === providerId && state.hasApiKey) {
+        return state.settings.api_key_masked || '••••••••';
+    }
+    return '';
+}
+
+function setActiveLiveBilling(providerId) {
+    state.liveBilling = (providerId && _liveBillingByProvider[providerId]) || null;
+}
+
+function providerDisplayName(providerId) {
+    const provider = providerById(providerId);
+    return provider ? provider.name : providerId;
+}
+
+function configuredProviderIds() {
+    const configs = state.providerConfigs || {};
+    const ordered = (state.providers || [])
+        .map((p) => p.id)
+        .filter((id) => configs[id]);
+    Object.keys(configs).forEach((id) => {
+        if (!ordered.includes(id)) ordered.push(id);
+    });
+    const active = state.settings ? state.settings.provider_id : '';
+    if (active && !ordered.includes(active) && providerHasKey(active)) ordered.push(active);
+    return ordered;
+}
+
+function renderAddProviderOptions() {
+    const options = elements.addProviderOptions;
+    const btn = elements.addProviderBtn;
+    if (!options || !btn) return;
+    options.classList.toggle('hidden', !_addProviderOpen);
+    btn.setAttribute('aria-expanded', _addProviderOpen ? 'true' : 'false');
+    btn.classList.toggle('open', _addProviderOpen);
+    options.textContent = '';
+    if (!_addProviderOpen) return;
+    const configured = new Set(configuredProviderIds());
+    const available = (state.providers || []).filter((p) => !configured.has(p.id));
+    if (!available.length) {
+        const empty = document.createElement('div');
+        empty.className = 'provider-add-empty';
+        empty.textContent = '所有供应商均已添加';
+        options.appendChild(empty);
+        return;
+    }
+    available.forEach((provider) => {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'provider-add-option';
+        option.textContent = provider.name;
+        option.addEventListener('click', () => addProvider(provider.id));
+        options.appendChild(option);
+    });
+}
+
+function renderProviderConfigList(force = false) {
+    const list = elements.providerList;
+    if (!list) return;
+    const ids = configuredProviderIds();
+    if (_expandedProviderId && !ids.includes(_expandedProviderId)) _expandedProviderId = '';
+    const key = ids.join('|') + '::' + _expandedProviderId;
+    if (!force && key === _renderedProviderKey) {
+        renderAddProviderOptions();
+        return;
+    }
+    _renderedProviderKey = key;
+    const editor = elements.providerEditor;
+    if (editor && editor.parentNode) editor.remove();
+    list.textContent = '';
+    if (!ids.length) {
+        const empty = document.createElement('div');
+        empty.className = 'provider-empty';
+        empty.textContent = '尚未添加模型供应商';
+        list.appendChild(empty);
+    }
+    ids.forEach((pid) => {
+        const expanded = pid === _expandedProviderId;
+        const item = document.createElement('div');
+        item.className = 'provider-item' + (expanded ? ' expanded' : '');
+        item.dataset.providerId = pid;
+        const header = document.createElement('button');
+        header.type = 'button';
+        header.className = 'provider-item-header';
+        header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        const name = document.createElement('span');
+        name.className = 'provider-item-name';
+        name.textContent = providerDisplayName(pid);
+        const chevron = document.createElement('span');
+        chevron.className = 'provider-item-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+        header.appendChild(name);
+        header.appendChild(chevron);
+        header.addEventListener('click', () => {
+            if (_expandedProviderId === pid) {
+                collapseProvider();
+            } else {
+                expandProvider(pid);
+            }
+        });
+        item.appendChild(header);
+        const detail = document.createElement('div');
+        detail.className = 'provider-item-detail';
+        if (expanded && editor) {
+            detail.appendChild(editor);
+            editor.hidden = false;
+            editor.classList.remove('hidden');
+        } else {
+            detail.hidden = true;
+        }
+        item.appendChild(detail);
+        list.appendChild(item);
+    });
+    if (editor && !editor.parentNode) {
+        editor.hidden = true;
+        editor.classList.add('hidden');
+    }
+    renderAddProviderOptions();
+}
+
+function collapseProvider() {
+    if (!_expandedProviderId) return;
+    _expandedProviderId = '';
+    renderProviderConfigList();
+}
+
+function expandProvider(providerId, opts = {}) {
+    if (!providerById(providerId)) return;
+    _expandedProviderId = providerId;
+    renderProviderConfigList();
+    applyProviderToForm(providerId);
+    const cfg = providerConfig(providerId);
+    const url = (cfg && cfg.api_url)
+        || (state.settings && state.settings.provider_id === providerId ? state.settings.api_url : '');
+    if (!opts.skipRefresh && providerHasKey(providerId) && url) {
+        refreshModels(cfg ? (cfg.api_model || null) : null, { silent: true });
+    }
+}
+
+function toggleAddProviderOptions() {
+    _addProviderOpen = !_addProviderOpen;
+    renderAddProviderOptions();
+}
+
+async function addProvider(providerId) {
+    const provider = providerById(providerId);
+    if (!provider) return;
+    _addProviderOpen = false;
+    const fields = provider.is_custom
+        ? { models: [] }
+        : {
+            api_url: provider.base_url || '',
+            models: provider.models ? Object.keys(provider.models) : [],
+        };
+    if (!provider.is_custom && fields.models.length) fields.api_model = fields.models[0];
+    const res = await saveProviderConfig(providerId, fields, false);
+    if (!res || !res.success) {
+        renderAddProviderOptions();
+        return;
+    }
+    expandProvider(providerId, { skipRefresh: true });
+}
+
+export function focusModelConfig(providerId = '') {
+    setSettingsTab('engine');
+    const ids = configuredProviderIds();
+    const active = (state.settings && state.settings.provider_id) || '';
+    const target = providerId || (ids.includes(active) ? active : (ids[0] || active || 'deepseek'));
+    if (target) {
+        expandProvider(target);
+    } else {
+        renderProviderConfigList();
+    }
+    requestAnimationFrame(() => {
+        if (elements.apiKey) elements.apiKey.focus();
+    });
+}
+
+function liveTokenPlanQuota(providerId) {
+    const live = state.liveBilling;
+    if (!live || live.provider_id !== providerId) return null;
+    const quota = live.quota;
+    if (!quota || quota.plan_type !== 'token_plan') return null;
+    if (!Array.isArray(quota.windows) || quota.windows.length === 0) return null;
+    return quota;
+}
+
+function renderProviderBalance(providerId) {
+    const badge = elements.providerBalanceBadge;
+    const select = elements.providerPlanTierSelect;
+    if (!badge) return;
+    const setSelectHidden = (hidden) => {
+        if (!select) return;
+        const root = select.closest('.qx-select') || select;
+        select.classList.toggle('hidden', hidden);
+        root.classList.toggle('hidden', hidden);
+    };
+    const hideSelect = () => {
+        if (!select) return;
+        setSelectHidden(true);
+        select.onchange = null;
+    };
+    const quota = liveTokenPlanQuota(providerId);
+    if (quota) {
+        const live = state.liveBilling;
+        const priceOptions = (live && live.provider_id === providerId
+            && Array.isArray(live.plan_prices)) ? live.plan_prices : [];
+        const hasPrice = Number(quota.plan_price_cny) > 0;
+        if (!hasPrice && priceOptions.length && select) {
+            badge.textContent = '';
+            badge.removeAttribute('title');
+            badge.classList.remove('is-quota');
+            badge.classList.add('hidden');
+            select.textContent = '';
             const placeholder = document.createElement('option');
             placeholder.value = '';
-            placeholder.textContent = '请选择模型';
-            elements.modelSelect.appendChild(placeholder);
-            result.models.forEach((model) => {
+            placeholder.textContent = formatPlanLabel(quota);
+            placeholder.disabled = true;
+            placeholder.selected = true;
+            select.appendChild(placeholder);
+            priceOptions.forEach((price) => {
+                const value = Number(price);
+                if (!Number.isFinite(value) || value <= 0) return;
                 const option = document.createElement('option');
-                option.value = model.id;
-                option.textContent = model.id;
-                elements.modelSelect.appendChild(option);
+                option.value = String(value);
+                option.textContent = formatPlanLabel({ ...quota, plan_price_cny: value });
+                select.appendChild(option);
             });
-            let fallback = false;
-            if (selectModel && result.models.some((m) => m.id === selectModel)) {
-                elements.modelSelect.value = selectModel;
-            } else if (result.models.length > 0) {
-                elements.modelSelect.value = result.models[0].id;
-                fallback = true;
+            select.title = '选择当前套餐档位月费';
+            select.onchange = async () => {
+                const price = Number(select.value);
+                if (!Number.isFinite(price) || price <= 0) return;
+                const res = await callApi('save_provider_plan_price', providerId, price);
+                if (res && res.success) {
+                    quota.plan_price_cny = Number(res.price_cny || price);
+                    quota.price_source = 'manual';
+                    renderModelPricing();
+                    showToast(`已保存套餐档位：${formatPlanLabel(quota)}`, 'success', 2400);
+                } else {
+                    showToast((res && res.error) || '保存套餐档位失败', 'error');
+                }
+            };
+            select.value = '';
+            refreshSelect(select);
+            setSelectHidden(false);
+            return;
+        }
+        hideSelect();
+        badge.textContent = formatPlanLabel(quota);
+        badge.title = quota.windows
+            .map((w) => `${w.label || ''}额度已用 ${formatQuotaPercent(w.used_percent)}%`)
+            .join(' · ');
+        badge.classList.add('is-quota');
+        badge.classList.remove('hidden');
+        return;
+    }
+    hideSelect();
+    badge.classList.remove('is-quota');
+    const live = state.liveBilling;
+    const balance = live && live.provider_id === providerId ? live.balance : null;
+    if (!balance || balance.available === null || balance.available === undefined) {
+        badge.classList.add('hidden');
+        badge.textContent = '';
+        badge.removeAttribute('title');
+        return;
+    }
+    const symbol = currencySymbol(balance.currency);
+    badge.textContent = `账户余额 ${symbol}${formatBalance(balance.available)}`;
+    const details = [];
+    const detailLabels = {
+        granted: '赠金', topped_up: '充值', voucher: '代金券', cash: '现金',
+        gift: '赠金', credit: '信用额度', frozen: '冻结',
+    };
+    Object.entries(balance.details || {}).forEach(([key, value]) => {
+        if (value === null || value === undefined) return;
+        details.push(`${detailLabels[key] || key} ${symbol}${formatBalance(value)}`);
+    });
+    badge.title = details.join(' · ') || '供应商账户可用余额';
+    badge.classList.remove('hidden');
+}
+
+function createPricingGroup(label, rates) {
+    const group = document.createElement('div');
+    group.className = 'pricing-rate-group';
+    const heading = document.createElement('div');
+    heading.className = 'pricing-rate-heading';
+    heading.textContent = label;
+    group.appendChild(heading);
+    const row = document.createElement('div');
+    row.className = 'pricing-rate-items';
+    const items = [
+        ['输入（未命中缓存）', rates.cache_miss],
+        ['输入（缓存命中）', rates.cache_hit],
+        ['输出', rates.output],
+    ];
+    items.forEach(([name, value]) => {
+        const item = document.createElement('div');
+        item.className = 'pricing-rate-item';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'pricing-rate-name';
+        nameEl.textContent = name;
+        const valEl = document.createElement('span');
+        valEl.className = 'pricing-rate-value';
+        valEl.textContent = '¥' + formatRate(value);
+        item.appendChild(nameEl);
+        item.appendChild(valEl);
+        row.appendChild(item);
+    });
+    group.appendChild(row);
+    return group;
+}
+
+function planPricingNote(quota) {
+    const base = `${quota.plan_name || '套餐'} 按套餐额度消耗计费，不扣账户余额；额度用尽需等待窗口重置。`;
+    const hasPrice = Number(quota.plan_price_cny) > 0;
+    const hasTotal = Number(quota.plan_total_credits) > 0;
+    if (hasPrice && hasTotal) {
+        return base + '费用按已用积分占套餐总积分比例折算。';
+    }
+    if (!hasPrice) {
+        return base + '请选择套餐档位价格，未选择时费用暂按目录价折算。';
+    }
+    return base + '缺少套餐总积分，费用暂按目录价折算，可点击“设置总积分”补充。';
+}
+
+function renderPlanActions(providerId, quota) {
+    const wrap = document.createElement('div');
+    wrap.className = 'model-plan-actions';
+
+    const addAction = (label, title, onClick) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'qx-btn qx-btn-ghost qx-btn-xs model-plan-action';
+        btn.textContent = label;
+        btn.title = title;
+        btn.addEventListener('click', onClick);
+        wrap.appendChild(btn);
+    };
+
+    const saveTotal = async () => {
+        const current = Number(quota.plan_total_credits);
+        const defaultValue = current > 0 ? String(Number(current)) : '';
+        const entered = await showPrompt(
+            '输入套餐周期的总积分（用于按“已消耗积分 / 套餐总积分 × 套餐价格”折算费用）：',
+            '设置套餐总积分', defaultValue, { password: false });
+        if (entered === null) return;
+        const normalized = String(entered).replace(/[,，\s]/g, '');
+        const total = Number(normalized);
+        if (!Number.isFinite(total) || total <= 0) {
+            showToast('请输入大于 0 的套餐总积分', 'error');
+            return;
+        }
+        const res = await callApi('save_provider_plan_total_credits', providerId, total);
+        if (res && res.success) {
+            quota.plan_total_credits = Number(res.total_credits || total);
+            quota.total_source = 'manual';
+            renderModelPricing();
+            showToast('已保存套餐总积分', 'success', 2400);
+        } else {
+            showToast((res && res.error) || '保存套餐总积分失败', 'error');
+        }
+    };
+
+    const editPrices = async () => {
+        const live = state.liveBilling;
+        const current = (live && live.provider_id === providerId && Array.isArray(live.plan_prices))
+            ? live.plan_prices : [];
+        const defaultValue = current.map((price) => String(Number(price))).join('、');
+        const entered = await showPrompt(
+            '用逗号或顿号分隔多个档位月费（元），留空可恢复内置档位：',
+            '编辑套餐价格档位', defaultValue, { password: false });
+        if (entered === null) return;
+        const parts = String(entered).split(/[\s,，、]+/).map((part) => part.trim()).filter(Boolean);
+        if (parts.length > 20) {
+            showToast('套餐档位数量过多', 'error');
+            return;
+        }
+        const prices = [];
+        for (const part of parts) {
+            const value = Number(part);
+            if (!Number.isFinite(value) || value <= 0 || value > 100000) {
+                showToast(`档位价格无效：${part}`, 'error');
+                return;
             }
-            const changed = elements.modelSelect.value && elements.modelSelect.value !== previousModel;
-            if (changed) {
-                await saveSettings({ api_model: elements.modelSelect.value }, false);
+            prices.push(value);
+        }
+        const res = await callApi('save_provider_plan_price_options', providerId, prices);
+        if (res && res.success) {
+            const liveBilling = state.liveBilling;
+            if (liveBilling && liveBilling.provider_id === providerId) {
+                liveBilling.plan_prices = Array.isArray(res.plan_prices) ? res.plan_prices : [];
             }
-            if (!silent && fallback && selectModel && selectModel !== elements.modelSelect.value) {
-                showToast(`原模型 ${selectModel} 已不可用，已切换为 ${elements.modelSelect.value}`, 'error', 5000);
+            renderModelPricing();
+            showToast(prices.length ? '已保存套餐价格档位' : '已恢复内置价格档位', 'success', 2400);
+        } else {
+            showToast((res && res.error) || '保存套餐价格档位失败', 'error');
+        }
+    };
+
+    const resetAuto = async () => {
+        const res = await callApi('reset_provider_plan_pricing', providerId);
+        if (!res || !res.success) {
+            showToast((res && res.error) || '恢复自动识别失败', 'error');
+            return;
+        }
+        if (quota.price_source === 'manual') {
+            delete quota.plan_price_cny;
+            delete quota.price_source;
+        }
+        if (quota.total_source === 'manual') {
+            delete quota.plan_total_credits;
+            delete quota.total_source;
+        }
+        renderModelPricing();
+        showToast('已恢复自动识别，正在刷新套餐信息', 'success', 2200);
+        await refreshModels(null, { silent: true });
+    };
+
+    addAction('设置总积分', '设置套餐周期总积分，用于按套餐比例换算费用', saveTotal);
+    addAction('编辑价格档位', '自定义可选套餐月费档位，留空可恢复内置档位', editPrices);
+    if (quota.price_source === 'manual' || quota.total_source === 'manual') {
+        addAction('恢复自动识别', '清除手动价格和总积分，恢复自动识别', resetAuto);
+    }
+    return wrap;
+}
+
+function renderModelPricing() {
+    const card = elements.modelPricingCard;
+    const body = elements.modelPricingBody;
+    const note = elements.modelPricingNote;
+    if (!card || !body || !note) return;
+    const providerId = _expandedProviderId;
+    const modelId = elements.modelSelect ? elements.modelSelect.value : '';
+    const provider = providerById(providerId);
+    const quota = liveTokenPlanQuota(providerId);
+    if (elements.modelPricingTitle) {
+        elements.modelPricingTitle.textContent = quota ? '套餐额度' : '模型计费详情';
+    }
+    renderProviderBalance(providerId);
+    body.textContent = '';
+    note.textContent = '';
+
+    const message = (text) => {
+        const p = document.createElement('p');
+        p.className = 'pricing-message';
+        p.textContent = text;
+        body.appendChild(p);
+    };
+
+    if (!provider) {
+        message('选择供应商并刷新模型后，将在此显示当前模型的计费详情。');
+        return;
+    }
+    if (quota) {
+        body.appendChild(renderQuotaUsage(quota));
+        body.appendChild(renderPlanActions(providerId, quota));
+        note.textContent = planPricingNote(quota);
+        return;
+    }
+    if (provider.is_custom) {
+        message('自定义供应商暂无内置价格；用量仍会记录，费用按 ¥0 显示。');
+        note.textContent = '如需自动计费，请选择预置供应商。';
+        return;
+    }
+    if (!modelId) {
+        message('请选择模型查看计费详情。');
+        note.textContent = provider.peak_policy || '';
+        return;
+    }
+    const pricing = findModelPricing(providerId, modelId);
+    if (!pricing) {
+        message(`模型 ${modelId} 暂无内置价格，将记录 Token 用量，费用按 ¥0 显示。`);
+        note.textContent = provider.peak_policy || '';
+        return;
+    }
+    const peak = pricing.peak || {};
+    const offPeak = pricing.off_peak || peak;
+    const hasPeak = !!pricing.peak_schedule
+        && (Number(peak.cache_hit) !== Number(offPeak.cache_hit)
+            || Number(peak.cache_miss) !== Number(offPeak.cache_miss)
+            || Number(peak.output) !== Number(offPeak.output));
+    const rates = document.createElement('div');
+    rates.className = 'pricing-rates' + (hasPeak ? ' has-peak' : '');
+    if (hasPeak) {
+        rates.appendChild(createPricingGroup('高峰价', peak));
+        rates.appendChild(createPricingGroup('低谷价', offPeak));
+    } else {
+        rates.appendChild(createPricingGroup('统一单价', peak));
+    }
+    body.appendChild(rates);
+
+    const noteParts = [];
+    noteParts.push(`单位：元 / 百万 tokens · 价格快照 ${pricing.pricing_updated || provider.pricing_updated}`);
+    if (pricing.note) noteParts.push(pricing.note);
+    if (provider.peak_policy) noteParts.push(provider.peak_policy);
+    note.textContent = noteParts.join(' ');
+}
+
+function populateModelSelect(modelIds, selectModel = null, opts = {}) {
+    const select = elements.modelSelect;
+    if (!select) return { previous: '', value: '', fallback: false, count: 0 };
+    const autoSelect = opts.autoSelect !== false;
+    const previous = select.value;
+    const unique = [];
+    const seen = new Set();
+    (modelIds || []).forEach((raw) => {
+        const id = typeof raw === 'string' ? raw.trim() : String((raw && raw.id) || '').trim();
+        if (id && !seen.has(id)) {
+            seen.add(id);
+            unique.push(id);
+        }
+    });
+    select.textContent = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = '请选择模型';
+    select.appendChild(placeholder);
+    unique.forEach((id) => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = id;
+        select.appendChild(option);
+    });
+    let fallback = false;
+    if (selectModel && unique.includes(selectModel)) {
+        select.value = selectModel;
+    } else if (autoSelect && unique.length > 0) {
+        select.value = unique[0];
+        fallback = true;
+    } else {
+        select.value = '';
+    }
+    return { previous, value: select.value, fallback, count: unique.length };
+}
+
+function sameModelList(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
+function updateProviderKeyDisplay(providerId) {
+    const hasKey = providerHasKey(providerId);
+    const masked = providerMaskedKey(providerId);
+    if (elements.apiKey) {
+        elements.apiKey.placeholder = hasKey ? `已保存 ${masked || '••••••••'}` : '请输入 API Key';
+    }
+}
+
+function syncSettingsFromResult(settings) {
+    if (!settings || typeof settings !== 'object') return;
+    state.settings = settings;
+    state.providerConfigs = (settings.provider_configs && typeof settings.provider_configs === 'object')
+        ? settings.provider_configs : {};
+    state.hasApiKey = !!settings.has_api_key;
+    updateOnboardingFromSettings(settings);
+    refreshTranslateModelPicker();
+    renderProviderConfigList();
+    if (_expandedProviderId) updateProviderKeyDisplay(_expandedProviderId);
+}
+
+function collectProviderFormFields(providerId, baseFields = {}) {
+    const cfg = providerConfig(providerId) || {};
+    const fields = { ...baseFields };
+    const url = elements.apiUrl ? elements.apiUrl.value.trim() : '';
+    if (url && cfg.api_url !== url) fields.api_url = url;
+    const model = elements.modelSelect ? elements.modelSelect.value : '';
+    if (model && cfg.api_model !== model) fields.api_model = model;
+    if (!Array.isArray(cfg.models) || !cfg.models.length) {
+        const ids = Array.from(elements.modelSelect ? elements.modelSelect.options : [])
+            .map((opt) => opt.value)
+            .filter(Boolean);
+        if (ids.length) fields.models = ids;
+    }
+    return fields;
+}
+
+async function saveProviderConfig(providerId, fields = {}, showNotification = false) {
+    if (!providerId || !fields || Object.keys(fields).length === 0) return { success: true };
+    try {
+        const result = await callApi('save_provider_config', providerId, fields);
+        if (!result || !result.success) {
+            const msg = (result && result.error) || '保存失败';
+            showToast('配置保存失败: ' + msg, 'error', 4000);
+            return result || { success: false, error: msg };
+        }
+        if (result.settings) syncSettingsFromResult(result.settings);
+        if (showNotification) showToast('设置已保存', 'success');
+        return result;
+    } catch (error) {
+        const msg = error && error.message ? error.message : '未知错误';
+        showToast('配置保存失败: ' + msg, 'error', 4000);
+        return { success: false, error: msg };
+    }
+}
+
+function applyProviderToForm(providerId) {
+    const provider = providerById(providerId);
+    if (!provider) return;
+    const cfg = providerConfig(providerId) || {};
+    const isActive = !!(state.settings && state.settings.provider_id === providerId);
+    const fallbackUrl = (!provider.is_custom && provider.base_url) ? provider.base_url : '';
+    const activeUrl = isActive ? (state.settings.api_url || '') : '';
+    const url = cfg.api_url || activeUrl || fallbackUrl || '';
+    if (elements.apiUrl) {
+        elements.apiUrl.value = url;
+        elements.apiUrl.placeholder = provider.is_custom
+            ? 'https://api.example.com/v1'
+            : (provider.base_url || 'https://api.example.com/v1');
+    }
+    if (elements.apiKey) {
+        elements.apiKey.value = '';
+        elements.apiKey.type = 'password';
+    }
+    updateProviderKeyDisplay(providerId);
+
+    const savedModels = [];
+    const seen = new Set();
+    const pushModel = (m) => {
+        const id = typeof m === 'string' ? m.trim() : '';
+        if (id && !seen.has(id)) {
+            seen.add(id);
+            savedModels.push(id);
+        }
+    };
+    (Array.isArray(cfg.models) ? cfg.models : []).forEach(pushModel);
+    let currentModel = cfg.api_model || (isActive ? (state.settings.api_model || '') : '') || '';
+    if (!savedModels.length && provider.models) {
+        Object.keys(provider.models).forEach(pushModel);
+    }
+    if (!currentModel && savedModels.length) currentModel = savedModels[0];
+    if (currentModel && !seen.has(currentModel)) {
+        savedModels.unshift(currentModel);
+        seen.add(currentModel);
+    }
+    populateModelSelect(savedModels, currentModel || null, { autoSelect: false });
+    setActiveLiveBilling(providerId);
+    renderModelPricing();
+}
+
+async function loadProviders() {
+    try {
+        const result = await callApi('get_providers');
+        if (result && result.success && Array.isArray(result.providers)) {
+            state.providers = result.providers;
+            renderProviderConfigList();
+        }
+    } catch (e) {
+        console.error('加载供应商目录失败:', e);
+    }
+}
+
+async function refreshModels(selectModel = null, opts = {}) {
+    const silent = !!opts.silent;
+    const pid = _expandedProviderId;
+    const apiUrl = elements.apiUrl ? elements.apiUrl.value.trim() : '';
+    const apiKey = elements.apiKey ? elements.apiKey.value : '';
+    if (!apiUrl || !pid) return;
+    const previousModel = elements.modelSelect ? elements.modelSelect.value : '';
+    const reqSeq = ++_modelsReqSeq;
+    if (elements.refreshModelsBtn) elements.refreshModelsBtn.disabled = true;
+    try {
+        const result = await callApi('get_models', apiUrl, apiKey, pid);
+        if (reqSeq !== _modelsReqSeq) return;
+        if (_expandedProviderId !== pid) return;
+        if (result && result.success && result.models) {
+            const ids = result.models.map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean);
+            const targetModel = selectModel || previousModel || null;
+            const populated = populateModelSelect(ids, targetModel);
+            if (result.billing) {
+                _liveBillingByProvider[pid] = result.billing;
+                state.liveBilling = result.billing;
+            }
+            const cfg = providerConfig(pid) || {};
+            const modelToSave = elements.modelSelect ? elements.modelSelect.value : '';
+            const saveFields = {};
+            if (apiUrl && cfg.api_url !== apiUrl) saveFields.api_url = apiUrl;
+            if (!sameModelList(cfg.models || [], ids)) saveFields.models = ids;
+            if (modelToSave && cfg.api_model !== modelToSave) saveFields.api_model = modelToSave;
+            if (apiKey && _pendingKeyPids.has(pid)) saveFields.api_key = apiKey;
+            if (Object.keys(saveFields).length) {
+                if (saveFields.api_key) clearTimeout(_saveTimers.apiKey);
+                const saveResult = await saveProviderConfig(pid, saveFields, false);
+                if (saveResult && saveResult.success && saveFields.api_key) {
+                    _pendingKeyPids.delete(pid);
+                }
+            }
+            setActiveLiveBilling(pid);
+            renderModelPricing();
+            if (result.warning && !silent) {
+                showToast(result.warning, 'info', 4200);
+            }
+            if (!silent && populated.fallback && targetModel && targetModel !== elements.modelSelect.value) {
+                showToast(`原模型 ${targetModel} 已不可用，已切换为 ${elements.modelSelect.value}`, 'error', 5000);
             }
         } else if (!silent && result && !result.success) {
             showToast(result.error || '获取模型列表失败', 'error');
+        } else if (!silent) {
+            showToast('获取模型列表失败', 'error');
         }
     } catch (error) {
-        if (!silent) console.error('获取模型列表失败:', error);
+        if (!silent) {
+            console.error('获取模型列表失败:', error);
+            showToast('获取模型列表失败', 'error');
+        }
+    } finally {
+        if (reqSeq === _modelsReqSeq && elements.refreshModelsBtn) {
+            elements.refreshModelsBtn.disabled = false;
+        }
     }
 }
 
 async function testConnection() {
+    const pid = _expandedProviderId;
     const apiUrl = elements.apiUrl ? elements.apiUrl.value.trim() : '';
     const apiKey = elements.apiKey ? elements.apiKey.value : '';
     const model = elements.modelSelect ? elements.modelSelect.value : '';
-    if (!apiUrl || !model || (!apiKey && !state.hasApiKey)) {
+    if (!pid || !apiUrl || !model || (!apiKey && !providerHasKey(pid))) {
         showToast('请填写完整的 API 配置（URL、API Key、模型）', 'error');
         return;
     }
     try {
-        const result = await callApi('test_connection', apiUrl, apiKey, model);
+        const result = await callApi('test_connection', apiUrl, apiKey, model, pid);
         if (result && result.success) {
             showToast(result.message || '连接测试成功', 'success');
-            updateOnboardingFromSettings({ ...state.settings, has_api_key: state.hasApiKey || !!apiKey });
+            const activeIsThis = !!(state.settings && state.settings.provider_id === pid);
+            updateOnboardingFromSettings({
+                ...state.settings,
+                has_api_key: state.hasApiKey || (activeIsThis && !!apiKey),
+            });
         } else {
             showToast((result && (result.error || result.message)) || '连接测试失败', 'error');
         }
@@ -477,17 +1275,21 @@ async function restoreBackup() {
 
 export async function loadSettings() {
     try {
+        if (!state.providers.length) await loadProviders();
         const settings = await callApi('get_settings');
         if (!settings || settings.success === false) return;
         state.settings = settings;
         state.hasApiKey = !!settings.has_api_key;
+        state.providerConfigs = (settings.provider_configs && typeof settings.provider_configs === 'object')
+            ? settings.provider_configs : {};
         applyAppearance(settings);
         updateOnboardingFromSettings(settings);
+        refreshTranslateModelPicker();
 
         // General
         elements.autoCopy.checked = settings.auto_copy !== false;
-        elements.minimizeToTray.checked = settings.minimize_to_tray !== false;
         elements.launchAtStartup.checked = settings.launch_at_startup === true;
+        updateCloseBehaviorHighlight(settings.minimize_to_tray !== false);
         updateThemeModeHighlight(settings.theme || 'light');
         if (elements.fontSizeSelect) {
             const size = String(settings.font_size || 14);
@@ -536,40 +1338,30 @@ export async function loadSettings() {
         updateTranslateModeHighlight(settings.translate_mode || 'literal');
         setLanguageSelects(settings.source_lang, settings.target_lang);
 
-        // Engine (never expose plaintext key)
-        elements.apiUrl.value = settings.api_url || '';
-        elements.apiKey.value = '';
-        elements.apiKey.placeholder = state.hasApiKey
-            ? `已保存 ${settings.api_key_masked || '••••••••'}`
-            : '请输入 API Key';
-        if (elements.apiKeyStatus) {
-            elements.apiKeyStatus.textContent = state.hasApiKey
-                ? `已保存密钥：${settings.api_key_masked || '••••••••'}`
-                : '尚未配置 API Key';
+        // Engine (multi-provider; never expose plaintext key)
+        let providerId = (settings.provider_id && providerById(settings.provider_id))
+            ? settings.provider_id : 'deepseek';
+        if (!providerById(providerId)) providerId = 'deepseek';
+        if (_expandedProviderId && !configuredProviderIds().includes(_expandedProviderId)) {
+            _expandedProviderId = '';
+        }
+        renderProviderConfigList();
+        if (_expandedProviderId) {
+            applyProviderToForm(_expandedProviderId);
+            const cfg = providerConfig(_expandedProviderId);
+            const url = (cfg && cfg.api_url)
+                || (settings.provider_id === _expandedProviderId ? (settings.api_url || '') : '');
+            if (url && providerHasKey(_expandedProviderId)) {
+                refreshModels((cfg && cfg.api_model) || null, { silent: true });
+            }
         }
         if (settings.config_warnings && settings.config_warnings.length && !state._warnedConfig) {
             state._warnedConfig = true;
             showToast(settings.config_warnings.join(' '), 'error', 6000);
         }
-
-        // Models
-        if (elements.modelSelect) {
-            elements.modelSelect.textContent = '';
-            const placeholder = document.createElement('option');
-            placeholder.value = '';
-            placeholder.textContent = settings.api_model || '请选择模型';
-            elements.modelSelect.appendChild(placeholder);
-            if (settings.api_model) {
-                const saved = document.createElement('option');
-                saved.value = settings.api_model;
-                saved.textContent = settings.api_model;
-                elements.modelSelect.appendChild(saved);
-                elements.modelSelect.value = settings.api_model;
-            }
-        }
-        if (settings.api_url && state.hasApiKey) {
-            await refreshModels(settings.api_model, { silent: true });
-        }
+        requestAnimationFrame(() => {
+            positionSegmentedSlider('settings-tabs', 'settings-tabs-slider', '.settings-tab-btn.active');
+        });
 
         // Terminology
         state.customTerms = (settings.custom_terminology || []).map((t) => ({
@@ -590,15 +1382,35 @@ export async function loadSettings() {
 }
 
 export function initSettings() {
+    // Settings tabs (secondary navigation)
+    const tabBtns = Array.from(document.querySelectorAll('.settings-tab-btn'));
+    tabBtns.forEach((btn, index) => {
+        btn.addEventListener('click', () => setSettingsTab(btn.dataset.settingsTab));
+        btn.addEventListener('keydown', (e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const delta = e.key === 'ArrowRight' ? 1 : -1;
+            const next = tabBtns[(index + delta + tabBtns.length) % tabBtns.length];
+            if (!next) return;
+            setSettingsTab(next.dataset.settingsTab);
+            next.focus();
+        });
+    });
+    setSettingsTab('general');
+
     // Selection mode pills
     document.querySelectorAll('.pill-group-btn').forEach((btn) => {
         btn.addEventListener('click', () => selectSelectionMode(btn.dataset.mode));
     });
 
+    // Close window behavior segmented control
+    document.querySelectorAll('.close-behavior-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectCloseBehavior(btn.dataset.minimize === 'true'));
+    });
+
     // Simple toggles
     const simpleCheckboxes = [
         [elements.autoCopy, 'auto_copy'],
-        [elements.minimizeToTray, 'minimize_to_tray'],
         [elements.historyDedupeToggle, 'history_dedupe'],
         [elements.bingFallbackToggle, 'bing_fallback_enabled'],
         [elements.builtinTerminologyToggle, 'use_builtin_terminology'],
@@ -696,13 +1508,23 @@ export function initSettings() {
         });
     }
 
+    if (elements.addProviderBtn) {
+        elements.addProviderBtn.addEventListener('click', toggleAddProviderOptions);
+    }
     if (elements.modelSelect) {
-        elements.modelSelect.addEventListener('change', () => {
-            saveSettings({ api_model: elements.modelSelect.value }, true);
+        elements.modelSelect.addEventListener('change', async () => {
+            const pid = _expandedProviderId;
+            const model = elements.modelSelect.value;
+            renderModelPricing();
+            if (!pid || !model) return;
+            await saveProviderConfig(pid, collectProviderFormFields(pid, { api_model: model }), true);
         });
     }
     if (elements.refreshModelsBtn) {
-        elements.refreshModelsBtn.addEventListener('click', () => refreshModels());
+        elements.refreshModelsBtn.addEventListener('click', () => {
+            const current = elements.modelSelect ? elements.modelSelect.value : null;
+            refreshModels(current, { silent: false });
+        });
     }
     if (elements.testConnectionBtn) {
         elements.testConnectionBtn.addEventListener('click', testConnection);
@@ -711,13 +1533,18 @@ export function initSettings() {
         elements.toggleKeyVisibility.addEventListener('click', toggleApiKeyVisibility);
     }
 
-    // API URL / Key input debounce
+    // API URL / Key input debounce (saved per expanded provider)
     if (elements.apiUrl) {
         const handler = () => {
+            const pid = _expandedProviderId;
+            const val = elements.apiUrl.value.trim();
+            if (!pid || !val) return;
             clearTimeout(_saveTimers.apiUrl);
-            _saveTimers.apiUrl = setTimeout(() => {
-                const val = elements.apiUrl.value.trim();
-                if (val) saveSettings({ api_url: val }, false);
+            _saveTimers.apiUrl = setTimeout(async () => {
+                const res = await saveProviderConfig(pid, { api_url: val }, false);
+                if (res && res.success && _expandedProviderId === pid) {
+                    renderModelPricing();
+                }
             }, 600);
         };
         elements.apiUrl.addEventListener('input', handler);
@@ -725,10 +1552,19 @@ export function initSettings() {
     }
     if (elements.apiKey) {
         const handler = () => {
+            const pid = _expandedProviderId;
+            const val = elements.apiKey.value;
+            if (!pid || !val) return;
+            _pendingKeyPids.add(pid);
+            const snapshot = collectProviderFormFields(pid, { api_key: val });
             clearTimeout(_saveTimers.apiKey);
-            _saveTimers.apiKey = setTimeout(() => {
-                const val = elements.apiKey.value;
-                if (val) saveSettings({ api_key: val }, false);
+            _saveTimers.apiKey = setTimeout(async () => {
+                const sameProvider = _expandedProviderId === pid;
+                const fields = sameProvider
+                    ? collectProviderFormFields(pid, { api_key: val })
+                    : snapshot;
+                const res = await saveProviderConfig(pid, fields, false);
+                if (res && res.success) _pendingKeyPids.delete(pid);
             }, 700);
         };
         elements.apiKey.addEventListener('input', handler);

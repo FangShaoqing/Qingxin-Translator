@@ -113,7 +113,13 @@ function enhanceSelect(select) {
             menu.classList.remove('open');
             void menu.offsetWidth;
             menu.classList.add('open');
-            state.options.forEach((option, index) => {
+            const hasGroups = Array.from(select.children)
+                .some((child) => child.tagName === 'OPTGROUP');
+            menu.classList.toggle('has-groups', hasGroups);
+            let optionIndex = 0;
+            const appendOption = (option) => {
+                const index = optionIndex;
+                optionIndex += 1;
                 const item = document.createElement('div');
                 item.className = 'qx-select-option';
                 item.setAttribute('role', 'option');
@@ -136,6 +142,20 @@ function enhanceSelect(select) {
                     state.choose(index);
                 });
                 menu.appendChild(item);
+            };
+            Array.from(select.children).forEach((child) => {
+                if (child.tagName === 'OPTGROUP') {
+                    const label = document.createElement('div');
+                    label.className = 'qx-select-group-label';
+                    label.setAttribute('role', 'presentation');
+                    label.textContent = child.label || '';
+                    menu.appendChild(label);
+                    Array.from(child.children).forEach((option) => {
+                        if (option.tagName === 'OPTION') appendOption(option);
+                    });
+                } else if (child.tagName === 'OPTION') {
+                    appendOption(child);
+                }
             });
 
             state.position();
@@ -150,7 +170,9 @@ function enhanceSelect(select) {
             const viewportW = window.innerWidth;
             const viewportH = window.innerHeight;
             const margin = 8;
-            const width = Math.min(Math.max(rect.width, 132), viewportW - margin * 2);
+            menu.style.width = 'max-content';
+            const contentWidth = Math.ceil(menu.getBoundingClientRect().width) + 4;
+            const width = Math.min(Math.max(rect.width, contentWidth, 132), viewportW - margin * 2);
             menu.style.width = width + 'px';
             menu.style.left = Math.max(margin, Math.min(rect.left, viewportW - width - margin)) + 'px';
             menu.style.maxHeight = 'none';
