@@ -32,6 +32,7 @@ class TranslationResult:
     cancelled: bool = False
     used_fallback: bool = False
     fallback_reason: str = ""
+    usage: Optional[dict] = None
     
     def to_dict(self) -> dict:
         """转换为字典"""

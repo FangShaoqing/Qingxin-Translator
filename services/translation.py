@@ -41,12 +41,14 @@ class TranslationService:
                  history_sink: Optional[Callable] = None,
                  auto_copy: Optional[Callable] = None,
                  detector: Optional[Callable] = None,
-                 terminology_provider: Optional[Callable] = None):
+                 terminology_provider: Optional[Callable] = None,
+                 usage_sink: Optional[Callable] = None):
         self._primary = primary
         self._fallback = fallback
         self._config = config_store
         self._history_sink = history_sink
         self._auto_copy = auto_copy
+        self._usage_sink = usage_sink
         self._detector = detector or _default_detector
         self._terminology_provider = terminology_provider
 
@@ -277,3 +279,8 @@ class TranslationService:
                     result.source_lang, result.target_lang, result.engine)
             except Exception as e:
                 log.warning(f"History hook failed: {e}")
+        if self._usage_sink is not None and getattr(result, "usage", None):
+            try:
+                self._usage_sink(result)
+            except Exception as e:
+                log.warning(f"Usage hook failed: {e}")

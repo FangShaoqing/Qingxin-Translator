@@ -19,6 +19,7 @@ except ImportError:
 from core.translator import TranslatorEngine, TranslationEngine, TranslationResult
 from core.language_detector import language_detector
 from core.logger import log, redact_text, log_debug_text
+from core.token_usage import fill_usage
 from app.config import config
 from app.errors import (
     ERROR_MESSAGES, TranslationCancelledError, localize_error_message,
@@ -254,13 +255,16 @@ class LLMTranslator(TranslatorEngine):
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise TranslationCancelledError(ERROR_MESSAGES["cancelled"])
+            usage_out = {}
             translated_text = self._call_api(
                 text, source_lang, target_lang, is_mixed=is_mixed,
-                terminology=terminology, cancel_event=cancel_event)
+                terminology=terminology, cancel_event=cancel_event,
+                usage_out=usage_out)
             return TranslationResult(
                 source_text=text, translated_text=translated_text,
                 source_lang=source_lang, target_lang=target_lang,
-                engine=self.engine_name, success=True
+                engine=self.engine_name, success=True,
+                usage=usage_out or None
             )
         except TranslationCancelledError:
             r = self._create_error_result(text, source_lang, target_lang, ERROR_MESSAGES["cancelled"])
@@ -308,13 +312,16 @@ class LLMTranslator(TranslatorEngine):
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise TranslationCancelledError(ERROR_MESSAGES["cancelled"])
+            usage_out = {}
             translated_text = self._call_api_stream(
                 text, source_lang, target_lang, on_chunk,
-                terminology=terminology, cancel_event=cancel_event)
+                terminology=terminology, cancel_event=cancel_event,
+                usage_out=usage_out)
             return TranslationResult(
                 source_text=text, translated_text=translated_text,
                 source_lang=source_lang, target_lang=target_lang,
-                engine=self.engine_name, success=True
+                engine=self.engine_name, success=True,
+                usage=usage_out or None
             )
         except TranslationCancelledError:
             r = self._create_error_result(text, source_lang, target_lang, ERROR_MESSAGES["cancelled"])
@@ -368,7 +375,7 @@ class LLMTranslator(TranslatorEngine):
         time.sleep(wait)
     
     def _call_api(self, text: str, source_lang: str, target_lang: str, is_mixed: bool = False,
-                  terminology=None, cancel_event=None) -> str:
+                  terminology=None, cancel_event=None, usage_out: Optional[dict] = None) -> str:
         """调用 LLM API（非流式，带重试）"""
         api_url = self._build_api_url()
         api_key = config.get("api_key", "")
@@ -423,6 +430,12 @@ class LLMTranslator(TranslatorEngine):
                 if not translated_text:
                     raise ValueError("API returned empty translation")
 
+                if usage_out is not None:
+                    fill_usage(
+                        usage_out, result.get("usage"),
+                        str(result.get("model") or payload.get("model") or ""),
+                        text, translated_text)
+
                 log.info(f"Translation OK: {redact_text(translated_text, target_lang)}")
                 return translated_text
 
@@ -442,7 +455,8 @@ class LLMTranslator(TranslatorEngine):
 
     def _call_api_stream(self, text: str, source_lang: str, target_lang: str,
                          on_chunk: Callable[[str], None],
-                         terminology=None, cancel_event=None) -> str:
+                         terminology=None, cancel_event=None,
+                         usage_out: Optional[dict] = None) -> str:
         """调用 LLM API（流式，带重试与取消检查）
 
         统一复用 _get_client() 创建的客户端（同一代理配置），不再每次新建。
@@ -452,6 +466,8 @@ class LLMTranslator(TranslatorEngine):
         api_key = config.get("api_key", "")
         payload = self._build_payload(
             text, source_lang, target_lang, stream=True, terminology=terminology)
+        # OpenAI 兼容流式接口需显式请求 usage；不支持的网关会在下方 400 时自动降级重试
+        payload["stream_options"] = {"include_usage": True}
 
         headers = {
             "Content-Type": "application/json",
@@ -465,6 +481,8 @@ class LLMTranslator(TranslatorEngine):
         for attempt in range(self.MAX_ATTEMPTS):
             full_text = []
             received_any = False
+            raw_usage = None
+            response_model = ""
 
             try:
                 if cancel_event is not None and cancel_event.is_set():
@@ -484,6 +502,10 @@ class LLMTranslator(TranslatorEngine):
                         error_msg = api_err or f"HTTP {response.status_code}"
                         last_error = ValueError(f"API error ({response.status_code}): {error_msg}")
 
+                        if (response.status_code == 400 and "stream_options" in payload
+                                and "stream_options" in (api_err + " " + err_text).lower()):
+                            payload.pop("stream_options", None)
+                            continue
                         if response.status_code in self.RETRYABLE_STATUS and attempt < self.MAX_ATTEMPTS - 1:
                             self._wait_before_retry(attempt)
                             continue
@@ -506,6 +528,12 @@ class LLMTranslator(TranslatorEngine):
                             log.debug(f"Stream chunk: {redact_text(chunk)}")
                             log_debug_text("Stream chunk raw", chunk)
 
+                            if isinstance(chunk.get("usage"), dict):
+                                raw_usage = chunk.get("usage")
+                            chunk_model = chunk.get("model")
+                            if isinstance(chunk_model, str) and chunk_model:
+                                response_model = chunk_model
+
                             choices = chunk.get("choices", [])
                             if not choices:
                                 error = chunk.get("error")
@@ -527,6 +555,12 @@ class LLMTranslator(TranslatorEngine):
 
                 if not result:
                     raise ValueError("Stream returned empty translation")
+
+                if usage_out is not None:
+                    fill_usage(
+                        usage_out, raw_usage,
+                        response_model or str(payload.get("model") or ""),
+                        text, result)
 
                 log.info(f"Stream translation OK: {redact_text(result, target_lang)}")
                 return result

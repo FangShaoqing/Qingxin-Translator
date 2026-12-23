@@ -10,7 +10,10 @@ from pathlib import Path
 # ==================== 路径常量 ====================
 APP_NAME = "Qingxin Translator"
 APP_NAME_CN = "青欣翻译"
-APP_VERSION = "0.3.17"
+APP_VERSION = "0.4.0"
+
+# 预置模型供应商（与 core/provider_catalog.py 保持一致）
+PROVIDER_IDS = ("deepseek", "minimax", "mimo", "kimi", "glm", "custom")
 
 # 区分打包环境与开发环境
 # 打包后：sys._MEIPASS 指向临时解压目录（只读资源在这里）

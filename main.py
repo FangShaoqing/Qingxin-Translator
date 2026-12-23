@@ -369,16 +369,20 @@ def setup_app():
         from services.records import FavoriteService, HistoryService
         from services.backup import BackupService
         from services.update import UpdateService
+        from services.billing import BillingService
         fav_service = FavoriteService()
         history_service = HistoryService(config_store=config, favorite_service=fav_service)
+        billing_service = BillingService(config_store=config)
         api.configure_services(
             config_store=config,
             favorite_service=fav_service,
             history_service=history_service,
+            billing_service=billing_service,
             translation_service=TranslationService(
                 config_store=config,
                 history_sink=history_service.add_async,
                 auto_copy=api._auto_copy_result,
+                usage_sink=billing_service.record_result,
             ),
             settings_service=SettingsService(
                 config_store=config,
@@ -1043,18 +1047,17 @@ def _on_tray_hover(x: int, y: int):
         log.debug(f"Tray hover failed: {e}")
 
 
-def _setup_tray(window):
-    """设置系统托盘"""
+def _start_tray():
+    """确保系统托盘图标已启动，返回是否可用。"""
     try:
         from core.tray_manager import tray_manager
-        minimize_to_tray = config.get("minimize_to_tray", True)
-        if minimize_to_tray:
-            tray_manager.start(
-                on_show=_show_window,
-                on_quit=_quit_app,
-                on_right_click=_on_tray_right_click,
-                on_hover=_on_tray_hover
-            )
+        started = tray_manager.start(
+            on_show=_show_window,
+            on_quit=_quit_app,
+            on_right_click=_on_tray_right_click,
+            on_hover=_on_tray_hover
+        )
+        if started:
             # 设置初始托盘提示（显示当前划词模式）
             try:
                 from api import api as api_instance
@@ -1062,10 +1065,30 @@ def _setup_tray(window):
             except Exception:
                 pass
             log.info("System tray initialized")
-        else:
-            log.info("System tray disabled by config")
+        return bool(started)
     except Exception as e:
-        log.warning(f"Failed to setup system tray: {e}")
+        log.warning(f"Failed to start system tray: {e}")
+        return False
+
+
+def _sync_tray_for_setting(enabled):
+    """设置变更时同步托盘图标生命周期。"""
+    if enabled:
+        return _start_tray()
+    try:
+        from core.tray_manager import tray_manager
+        tray_manager.stop()
+    except Exception as e:
+        log.warning(f"Failed to stop system tray: {e}")
+    return False
+
+
+def _setup_tray(window):
+    """设置系统托盘"""
+    if config.get("minimize_to_tray", True):
+        _start_tray()
+    else:
+        log.info("System tray disabled by config")
 
 
 def _on_closing(window):
@@ -1073,14 +1096,17 @@ def _on_closing(window):
     窗口关闭事件处理（处理 Alt+F4 或 OS 关闭按钮）
     """
     global _window_visible, _real_quit
-    
+
     # 如果是真正的退出（托盘退出），允许关闭
     if _real_quit:
         log.info("Closing: real quit, allowing close")
         return True
-    
+
     minimize_to_tray = config.get("minimize_to_tray", True)
     if minimize_to_tray:
+        if not _start_tray():
+            log.warning("Tray unavailable; closing instead of hiding")
+            return True
         log.info("Closing: minimize to tray instead of quit")
         if not _animate_main_window_hide(window):
             try:
@@ -1089,7 +1115,7 @@ def _on_closing(window):
                 pass
         _window_visible = False
         return False  # 阻止默认关闭行为
-    
+
     log.info("Closing: allowing close")
     return True  # 允许关闭
 

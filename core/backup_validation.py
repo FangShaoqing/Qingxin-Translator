@@ -17,12 +17,13 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from app.constants import PROVIDER_IDS
 from app.validation import is_allowed_api_url
 
 MAX_CONFIG_BYTES = 1 * 1024 * 1024          # 1MB
 MAX_HISTORY_BYTES = 50 * 1024 * 1024        # 50MB
 MAX_COMPRESSION_RATIO = 100
-ALLOWED_TABLES = {"history", "favorite", "favorite_group"}
+ALLOWED_TABLES = {"history", "favorite", "favorite_group", "usage_record"}
 
 
 class BackupValidationError(ValueError):
@@ -52,6 +53,7 @@ _ENUM_FIELDS = {
     "translate_mode": {"literal", "paraphrase", "polish"},
     "theme": {"light", "dark"},
     "selection_display_mode": {"bubble", "window"},
+    "provider_id": set(PROVIDER_IDS),
 }
 _STR_FIELDS = {
     "api_url": 2048,
@@ -68,6 +70,55 @@ _STR_FIELDS = {
     "theme": 20,
 }
 _MAX_TERMINOLOGY = 200
+_MAX_PROVIDER_MODELS = 200
+
+
+def _validate_provider_configs_field(value) -> dict:
+    if not isinstance(value, dict):
+        raise BackupValidationError("config.json 字段 provider_configs 格式非法")
+    if len(value) > len(PROVIDER_IDS):
+        raise BackupValidationError("config.json 字段 provider_configs 条目过多")
+    result = {}
+    for pid, entry in value.items():
+        if pid not in PROVIDER_IDS or not isinstance(entry, dict):
+            raise BackupValidationError("config.json 字段 provider_configs 格式非法")
+        clean = {"provider_id": pid}
+        for key, item in entry.items():
+            if key == "provider_id":
+                continue
+            if key == "api_url":
+                if not isinstance(item, str) or len(item) > 2048:
+                    raise BackupValidationError("config.json 的供应商 api_url 格式非法")
+                if item.strip() and not is_allowed_api_url(item):
+                    raise BackupValidationError(
+                        "config.json 的供应商 api_url 必须为 https 地址（仅本机地址允许 http）")
+                clean[key] = item
+            elif key in ("api_model",):
+                if not isinstance(item, str) or len(item) > 200:
+                    raise BackupValidationError(f"config.json 的供应商 {key} 格式非法")
+                clean[key] = item
+            elif key in ("api_key", "api_key_enc", "api_key_portable"):
+                if not isinstance(item, str) or len(item) > 8192:
+                    raise BackupValidationError(f"config.json 的供应商 {key} 格式非法")
+                clean[key] = item
+            elif key == "models":
+                if not isinstance(item, list) or len(item) > _MAX_PROVIDER_MODELS:
+                    raise BackupValidationError("config.json 的供应商 models 格式非法")
+                models = []
+                seen = set()
+                for model_id in item:
+                    if not isinstance(model_id, str) or len(model_id) > 200:
+                        raise BackupValidationError("config.json 的供应商 models 格式非法")
+                    model_id = model_id.strip()
+                    if model_id and model_id not in seen:
+                        seen.add(model_id)
+                        models.append(model_id)
+                clean[key] = models
+            else:
+                # 忽略公开投影中的 has_api_key / api_key_masked 等展示字段
+                continue
+        result[pid] = clean
+    return result
 
 
 def _validate_terminology_field(value) -> list:
@@ -122,6 +173,8 @@ def validate_config(data) -> tuple[dict, list]:
                 raise BackupValidationError(f"config.json 字段 {key} 必须为整数或 null")
         elif key == "custom_terminology":
             sanitized[key] = _validate_terminology_field(value)
+        elif key == "provider_configs":
+            sanitized[key] = _validate_provider_configs_field(value)
         elif key in _STR_FIELDS:
             if not isinstance(value, str):
                 raise BackupValidationError(f"config.json 字段 {key} 必须为字符串")

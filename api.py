@@ -24,6 +24,13 @@ from services.settings import SettingsService
 from services.records import HistoryService, FavoriteService
 from services.backup import BackupService
 from services.update import UpdateService
+from services.billing import BillingService
+from core.provider_catalog import (
+    PROVIDERS, auth_headers, balance_request, detect_provider, get_provider_meta,
+    list_providers, lookup_model_pricing, parse_balance,
+    parse_token_plan_quota, token_plan_requests, token_plan_price_options,
+    PRICING_UPDATED, provider_name,
+)
 from app.errors import ERROR_MESSAGES, localize_error_message
 from app.validation import validate_api_url
 
@@ -71,7 +78,8 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
 
     def __init__(self, config_store=None, translation_service=None,
                  settings_service=None, history_service=None,
-                 favorite_service=None, backup_service=None, update_service=None):
+                 favorite_service=None, backup_service=None, update_service=None,
+                 billing_service=None):
         self._window = None
         self._main_logical_size = None
         # True while our own programmatic minimize/restore runs (WndProc passthrough)
@@ -127,10 +135,13 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         self._favorite_service = favorite_service or FavoriteService()
         self._history_service = history_service or HistoryService(
             config_store=self._config, favorite_service=self._favorite_service)
+        self._billing_service = billing_service or BillingService(
+            config_store=self._config)
         self._translation_service = translation_service or TranslationService(
             config_store=self._config,
             history_sink=self._history_service.add_async,
             auto_copy=self._auto_copy_result,
+            usage_sink=self._billing_service.record_result,
         )
         self._settings_service = settings_service or SettingsService(
             config_store=self._config,
@@ -168,12 +179,14 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
     def configure_services(self, config_store=None, translation_service=None,
                            settings_service=None, history_service=None,
                            favorite_service=None, backup_service=None,
-                           update_service=None):
+                           update_service=None, billing_service=None):
         """Composition root (main.py) 显式注入依赖；未提供的保持现有实例。"""
         if favorite_service is not None:
             self._favorite_service = favorite_service
         if history_service is not None:
             self._history_service = history_service
+        if billing_service is not None:
+            self._billing_service = billing_service
         if translation_service is not None:
             self._translation_service = translation_service
         if settings_service is not None:
@@ -1223,6 +1236,14 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                     if "launch_at_startup" in saved:
                         saved.remove("launch_at_startup")
 
+            # 关闭窗口行为变化时同步托盘图标（关闭时依赖托盘）
+            if "minimize_to_tray" in valid:
+                try:
+                    import main as main_module
+                    main_module._sync_tray_for_setting(bool(valid["minimize_to_tray"]))
+                except Exception as e:
+                    log.warning(f"Sync tray setting failed: {e}")
+
             # 划词显示模式变化时更新托盘提示
             if "selection_display_mode" in valid:
                 self._update_tray_tooltip(valid.get("selection_display_mode"))
@@ -1402,8 +1423,31 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         """划词翻译（备用方案）"""
         self.translate_selection()
     
-    def test_connection(self, api_url: str, api_key: str, model: str) -> dict:
-        """测试API连接（不修改持久化配置；空 api_key 时使用已保存密钥）"""
+    def _resolve_saved_api_key(self, api_url: str = "", provider_id: str = "") -> str:
+        """按供应商配置解析已保存的 API Key（显式 provider_id 优先，兼容旧配置）。"""
+        pid = str(provider_id or "").strip().lower()
+        if pid and hasattr(self._config, "get_provider_config"):
+            try:
+                info = self._config.get_provider_config(pid) or {}
+                return info.get("api_key", "") or ""
+            except Exception:
+                return ""
+        if api_url and hasattr(self._config, "get_provider_config"):
+            try:
+                detected = detect_provider(api_url)
+                info = self._config.get_provider_config(detected) or {}
+                if info.get("api_key"):
+                    return info["api_key"]
+            except Exception:
+                pass
+        try:
+            return self._config.get("api_key", "") or ""
+        except Exception:
+            return ""
+
+    def test_connection(self, api_url: str, api_key: str, model: str,
+                        provider_id: str = "") -> dict:
+        """测试API连接（不修改持久化配置；空 api_key 时使用对应供应商已保存密钥）"""
         try:
             api_url = (api_url or "").strip()
             model = (model or "").strip()
@@ -1413,10 +1457,7 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
                 if url_error:
                     return {"success": False, "error": url_error}
             if not api_key:
-                try:
-                    api_key = self._config.get("api_key", "") or ""
-                except Exception:
-                    api_key = ""
+                api_key = self._resolve_saved_api_key(api_url, provider_id)
             if not api_url or not api_key or not model:
                 return {"success": False, "error": "请填写完整的API配置"}
 
@@ -1426,11 +1467,329 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             code, message = localize_error_message(str(e))
             return {"success": False, "error": message, "error_code": code}
 
-    def get_models(self, api_url: str, api_key: str) -> dict:
-        """获取可用模型列表（空 api_key 时使用已保存密钥）"""
+    def save_provider_config(self, provider_id: str, fields: dict) -> dict:
+        """保存单个模型供应商配置（多供应商独立保存）。"""
         try:
+            return self._settings_service.save_provider_config(provider_id, fields)
+        except Exception as e:
+            return {"success": False, "error": str(e),
+                    "errors": {"_": str(e)}, "saved": []}
+
+    def select_model(self, provider_id: str, model: str) -> dict:
+        """切换翻译页面当前使用的模型（供应商 + 模型）。"""
+        try:
+            return self._settings_service.select_model(provider_id, model)
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def get_providers(self) -> dict:
+        """返回预置供应商、Base URL 与内置价格快照（不含密钥）。"""
+        return {
+            "success": True,
+            "providers": list_providers(),
+            "pricing_updated": PRICING_UPDATED,
+        }
+
+    def get_model_pricing(self, provider_id: str, model: str) -> dict:
+        """查询指定供应商 + 模型的内置单价与峰谷规则。"""
+        try:
+            data = self._billing_service.get_model_pricing(provider_id, model)
+            data["success"] = True
+            return data
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def _build_models_url(self, api_url: str) -> str:
+        from urllib.parse import urlsplit, urlunsplit
+        parts = urlsplit(api_url)
+        path = parts.path.rstrip("/")
+        if path.endswith("/models"):
+            new_path = path
+        elif path.endswith("/chat/completions"):
+            new_path = path[:-len("/chat/completions")] + "/models"
+        elif path:
+            new_path = path + "/models"
+        else:
+            new_path = "/v1/models"
+        return urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, ""))
+
+    @staticmethod
+    def _parse_models_payload(payload) -> list:
+        if isinstance(payload, list):
+            items = payload
+        elif isinstance(payload, dict):
+            items = payload.get("data")
+            if not isinstance(items, list):
+                items = payload.get("models")
+            if not isinstance(items, list):
+                items = []
+        else:
+            items = []
+        seen = set()
+        ids = []
+        for item in items:
+            if isinstance(item, str):
+                model_id = item.strip()
+            elif isinstance(item, dict):
+                model_id = str(
+                    item.get("id") or item.get("name") or item.get("model") or ""
+                ).strip()
+            else:
+                model_id = ""
+            if model_id and model_id not in seen:
+                seen.add(model_id)
+                ids.append(model_id)
+        return ids
+
+    def _plan_price_options(self, provider_id: str) -> list:
+        overrides = self._config.get("provider_plan_price_overrides", {})
+        raw = overrides.get(provider_id) if isinstance(overrides, dict) else None
+        return token_plan_price_options(provider_id, raw)
+
+    def _build_billing_info(self, provider_id: str, balance=None,
+                            quota=None) -> dict:
+        meta = get_provider_meta(provider_id)
+        pricing_models = {}
+        for model_id in meta.get("models", {}):
+            info = lookup_model_pricing(provider_id, model_id)
+            if info is not None:
+                pricing_models[model_id] = info
+        return {
+            "provider_id": meta["id"],
+            "provider_name": meta["name"],
+            "currency": "CNY",
+            "unit": "CNY / 1M tokens",
+            "pricing_url": meta.get("pricing_url", ""),
+            "pricing_updated": meta.get("pricing_updated", ""),
+            "peak_policy": meta.get("peak_policy", ""),
+            "models": pricing_models,
+            "aliases": dict(meta.get("aliases", {})),
+            "plan_type": "token_plan" if quota else "pay_as_you_go",
+            "plan_prices": self._plan_price_options(provider_id),
+            "balance": balance,
+            "quota": quota,
+        }
+
+    @staticmethod
+    def _plan_info_from_quota(quota) -> dict:
+        if not isinstance(quota, dict):
+            return {}
+        info = {}
+        for source_key, target_key in (
+            ("plan_name", "plan_name"),
+            ("plan_tier", "plan_tier"),
+            ("plan_price_cny", "price_cny"),
+            ("plan_total_credits", "total_credits"),
+            ("price_source", "price_source"),
+            ("total_source", "total_source"),
+        ):
+            value = quota.get(source_key)
+            if value is not None and value != "":
+                info[target_key] = value
+        return info
+
+    def _saved_plan_info(self, provider_id: str) -> dict:
+        try:
+            info_map = self._config.get("provider_plan_info", {})
+            if isinstance(info_map, dict) and isinstance(info_map.get(provider_id), dict):
+                return dict(info_map[provider_id])
+        except Exception:
+            pass
+        return {}
+
+    def _remember_provider_plan(self, provider_id: str, plan_type: str,
+                                quota=None) -> None:
+        if not provider_id or provider_id == "custom":
+            return
+        if plan_type not in ("token_plan", "pay_as_you_go"):
+            return
+        try:
+            plans = self._config.get("provider_plan_types", {})
+            if not isinstance(plans, dict):
+                plans = {}
+            if plans.get(provider_id) != plan_type:
+                updated = dict(plans)
+                updated[provider_id] = plan_type
+                self._config.set("provider_plan_types", updated)
+            info_map = self._config.get("provider_plan_info", {})
+            if not isinstance(info_map, dict):
+                info_map = {}
+            if plan_type == "token_plan":
+                info = self._plan_info_from_quota(quota)
+                if info and info_map.get(provider_id) != info:
+                    updated_info = dict(info_map)
+                    updated_info[provider_id] = info
+                    self._config.set("provider_plan_info", updated_info)
+            elif provider_id in info_map:
+                updated_info = dict(info_map)
+                updated_info.pop(provider_id, None)
+                self._config.set("provider_plan_info", updated_info)
+        except Exception:
+            pass
+
+    def _query_token_plan_quota(self, client, provider_id: str,
+                                api_url: str, api_key: str):
+        for quota_req in token_plan_requests(provider_id, api_url, api_key):
+            headers = auth_headers(quota_req.get("auth", "bearer"), api_key)
+            try:
+                quota_resp = client.get(quota_req["url"], headers=headers, timeout=5.0)
+                if quota_resp.status_code == 200:
+                    quota = parse_token_plan_quota(
+                        quota_resp.json(),
+                        quota_req.get("parser", provider_id))
+                    if quota:
+                        saved = self._saved_plan_info(provider_id)
+                        if quota.get("plan_price_cny"):
+                            quota["price_source"] = "auto"
+                        elif saved.get("price_cny"):
+                            quota["plan_price_cny"] = saved["price_cny"]
+                            if saved.get("price_source") == "manual":
+                                quota["price_source"] = "manual"
+                        if quota.get("plan_total_credits"):
+                            quota["total_source"] = "auto"
+                        elif saved.get("total_credits"):
+                            quota["plan_total_credits"] = saved["total_credits"]
+                            if saved.get("total_source") == "manual":
+                                quota["total_source"] = "manual"
+                        return quota
+            except Exception:
+                continue
+        return None
+
+    def save_provider_plan_price(self, provider_id: str, price_cny) -> dict:
+        """保存用户为无法自动识别档位的套餐手动选择的月费档位。"""
+        try:
+            import math
+            pid = str(provider_id or "").strip().lower()
+            if pid not in PROVIDERS:
+                return {"success": False, "error": "不支持的模型供应商"}
+            price = float(price_cny)
+            if not math.isfinite(price) or price <= 0 or price > 100000:
+                return {"success": False, "error": "套餐价格无效"}
+            info_map = self._config.get("provider_plan_info", {})
+            if not isinstance(info_map, dict):
+                info_map = {}
+            info = dict(info_map.get(pid) or {})
+            info["price_cny"] = round(price, 2)
+            info["price_source"] = "manual"
+            updated = dict(info_map)
+            updated[pid] = info
+            self._config.set("provider_plan_info", updated)
+            return {"success": True, "provider_id": pid, "price_cny": info["price_cny"]}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def save_provider_plan_total_credits(self, provider_id: str, total_credits) -> dict:
+        """保存用户手动填写的套餐周期总积分，用于按套餐价格换算费用。"""
+        try:
+            import math
+            pid = str(provider_id or "").strip().lower()
+            if pid not in PROVIDERS:
+                return {"success": False, "error": "不支持的模型供应商"}
+            total = float(total_credits)
+            if not math.isfinite(total) or total <= 0 or total > 1e18:
+                return {"success": False, "error": "套餐总积分无效"}
+            info_map = self._config.get("provider_plan_info", {})
+            if not isinstance(info_map, dict):
+                info_map = {}
+            info = dict(info_map.get(pid) or {})
+            info["total_credits"] = total
+            info["total_source"] = "manual"
+            updated = dict(info_map)
+            updated[pid] = info
+            self._config.set("provider_plan_info", updated)
+            return {"success": True, "provider_id": pid, "total_credits": total}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def save_provider_plan_price_options(self, provider_id: str, prices) -> dict:
+        """保存用户自定义的可选套餐档位月费列表；空列表表示恢复内置档位。"""
+        try:
+            pid = str(provider_id or "").strip().lower()
+            if pid not in PROVIDERS:
+                return {"success": False, "error": "不支持的模型供应商"}
+            if isinstance(prices, str):
+                prices = [p for p in prices.replace("，", ",").replace("、", ",").split(",")]
+            if not isinstance(prices, (list, tuple)):
+                return {"success": False, "error": "套餐档位价格无效"}
+            cleaned = []
+            for item in prices:
+                value = float(item)
+                if not (0 < value <= 100000):
+                    return {"success": False, "error": "套餐档位价格无效"}
+                cleaned.append(round(value, 2))
+            cleaned = sorted(set(cleaned))
+            if len(cleaned) > 20:
+                return {"success": False, "error": "套餐档位数量过多"}
+            overrides = self._config.get("provider_plan_price_overrides", {})
+            if not isinstance(overrides, dict):
+                overrides = {}
+            updated = dict(overrides)
+            if cleaned:
+                updated[pid] = cleaned
+            else:
+                updated.pop(pid, None)
+            self._config.set("provider_plan_price_overrides", updated)
+            return {
+                "success": True,
+                "provider_id": pid,
+                "plan_prices": self._plan_price_options(pid),
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def reset_provider_plan_pricing(self, provider_id: str) -> dict:
+        """清除手动价格/总积分覆盖，恢复自动识别。"""
+        try:
+            pid = str(provider_id or "").strip().lower()
+            if pid not in PROVIDERS:
+                return {"success": False, "error": "不支持的模型供应商"}
+            info_map = self._config.get("provider_plan_info", {})
+            if not isinstance(info_map, dict):
+                info_map = {}
+            info = dict(info_map.get(pid) or {})
+            if info.get("price_source") == "manual":
+                info.pop("price_cny", None)
+                info.pop("price_source", None)
+            if info.get("total_source") == "manual":
+                info.pop("total_credits", None)
+                info.pop("total_source", None)
+            updated = dict(info_map)
+            if info:
+                updated[pid] = info
+            else:
+                updated.pop(pid, None)
+            self._config.set("provider_plan_info", updated)
+            return {"success": True, "provider_id": pid}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def _query_balance(self, client, provider_id: str, req: dict, api_key: str):
+        auth_modes = [req.get("auth", "bearer")]
+        if provider_id == "glm":
+            auth_modes = ["bearer", "bare"]
+        elif provider_id == "mimo":
+            auth_modes = ["bearer", "mimo"]
+        for auth_mode in auth_modes:
+            try:
+                bal_resp = client.get(
+                    req["url"], headers=auth_headers(auth_mode, api_key), timeout=5.0)
+                if bal_resp.status_code == 200:
+                    balance = parse_balance(
+                        req["kind"], bal_resp.json(),
+                        fallback_currency=req.get("currency", "CNY"))
+                    if balance:
+                        return balance
+            except Exception:
+                continue
+        return None
+
+    def get_models(self, api_url: str, api_key: str = "",
+                   provider_id: str = "") -> dict:
+        """获取供应商模型列表、余额（如可用）与计费详情（空 api_key 使用已保存密钥）。"""
+        try:
+            import datetime
             import httpx
-            from urllib.parse import urlsplit, urlunsplit
 
             api_url = (api_url or "").strip()
             if not api_url:
@@ -1438,42 +1797,185 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
             url_error = validate_api_url(api_url)
             if url_error:
                 return {"success": False, "error": url_error}
+            resolved_pid = detect_provider(api_url, provider_id)
             if not api_key:
-                try:
-                    api_key = self._config.get("api_key", "") or ""
-                except Exception:
-                    api_key = ""
+                api_key = self._resolve_saved_api_key(api_url, provider_id or resolved_pid)
             if not api_key:
                 return {"success": False, "error": "请先填写 API Key"}
 
-            parts = urlsplit(api_url)
-            path = parts.path.rstrip("/")
-            if path.endswith("/models"):
-                new_path = path
-            elif path.endswith("/chat/completions"):
-                new_path = path[:-len("/chat/completions")] + "/models"
-            elif path:
-                new_path = path + "/models"
-            else:
-                new_path = "/v1/models"
-            url = urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, ""))
+            meta = get_provider_meta(resolved_pid)
+            url = self._build_models_url(api_url)
+            catalog_ids = list(meta.get("models", {}).keys())
 
             from core.proxy_manager import get_proxy_url
             proxy = get_proxy_url()
             headers = {"Authorization": f"Bearer {api_key}"}
+            model_ids = []
+            source = "live"
+            warning = ""
+            balance = None
+            quota = None
+            request_error = None
 
             with httpx.Client(timeout=10.0, proxy=proxy) as client:
-                response = client.get(url, headers=headers)
-                response.raise_for_status()
-                result = response.json()
-                models = result.get("data", [])
+                try:
+                    response = client.get(url, headers=headers)
+                    if response.status_code >= 400:
+                        api_err = ""
+                        try:
+                            err_body = response.json()
+                            api_err = err_body.get("error", {}).get("message", "")
+                        except Exception:
+                            api_err = response.text[:200]
+                        if response.status_code in (404, 405) and catalog_ids:
+                            model_ids = catalog_ids
+                            source = "catalog"
+                            warning = "供应商未提供模型列表接口，已使用内置模型列表"
+                        else:
+                            message = api_err or f"HTTP {response.status_code}"
+                            request_error = (response.status_code, message)
+                    else:
+                        model_ids = self._parse_models_payload(response.json())
+                        if not model_ids and catalog_ids:
+                            model_ids = catalog_ids
+                            source = "catalog"
+                            warning = "供应商未返回模型列表，已使用内置模型列表"
+                except Exception as exc:
+                    if catalog_ids and resolved_pid in PROVIDERS:
+                        model_ids = catalog_ids
+                        source = "catalog"
+                        warning = "获取模型列表失败，已使用内置模型列表"
+                    else:
+                        raise exc
+                    request_error = None
+                    log.debug(f"Model list request failed, using catalog: {exc}")
+
+                if resolved_pid in PROVIDERS:
+                    if request_error is not None:
+                        maybe_quota = self._query_token_plan_quota(
+                            client, resolved_pid, api_url, api_key)
+                        if maybe_quota and catalog_ids:
+                            quota = maybe_quota
+                            request_error = None
+                            model_ids = catalog_ids
+                            source = "catalog"
+                            warning = (
+                                f"已识别为 {maybe_quota.get('plan_name', '套餐')}，"
+                                "已使用内置模型列表"
+                            )
+                    if request_error is None:
+                        if quota is None:
+                            quota = self._query_token_plan_quota(
+                                client, resolved_pid, api_url, api_key)
+                        if quota is None:
+                            req = balance_request(resolved_pid, api_url)
+                            if req:
+                                balance = self._query_balance(
+                                    client, resolved_pid, req, api_key)
+
+            if request_error is not None:
+                status_code, message = request_error
+                code, localized = localize_error_message(
+                    f"API error ({status_code}): {message}")
                 return {
-                    "success": True,
-                    "models": [{"id": m.get("id", "")} for m in models]
+                    "success": False,
+                    "error": localized or message,
+                    "error_code": code,
                 }
+
+            billing = self._build_billing_info(resolved_pid, balance=balance, quota=quota)
+            billing["fetched_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+            if quota is not None or balance is not None:
+                self._remember_provider_plan(resolved_pid, billing["plan_type"], quota=quota)
+            models = [
+                {
+                    "id": model_id,
+                    "pricing": lookup_model_pricing(resolved_pid, model_id),
+                }
+                for model_id in model_ids
+            ]
+            result = {
+                "success": True,
+                "models": models,
+                "source": source,
+                "provider": {
+                    "id": resolved_pid,
+                    "name": provider_name(resolved_pid),
+                    "base_url": meta.get("base_url", ""),
+                    "is_custom": resolved_pid == "custom",
+                },
+                "billing": billing,
+            }
+            if warning:
+                result["warning"] = warning
+            return result
         except Exception as e:
             code, message = localize_error_message(str(e))
             return {"success": False, "error": message, "error_code": code}
+
+    def _ensure_active_provider_plan(self) -> None:
+        """首次进入计费页时补探测当前 Key 类型与套餐档位信息，结果持久化到配置。"""
+        try:
+            api_url = str(self._config.get("api_url", "") or "").strip()
+            provider_id = self._config.get("provider_id", "")
+            resolved_pid = detect_provider(api_url, provider_id)
+            if resolved_pid not in ("minimax", "kimi", "glm", "mimo"):
+                return
+            plans = self._config.get("provider_plan_types", {})
+            known_type = plans.get(resolved_pid) if isinstance(plans, dict) else ""
+            if known_type == "pay_as_you_go":
+                return
+            info_map = self._config.get("provider_plan_info", {})
+            if (known_type == "token_plan" and isinstance(info_map, dict)
+                    and info_map.get(resolved_pid)):
+                return
+            api_key = self._config.get("api_key", "")
+            if not api_url or not api_key:
+                return
+            import httpx
+            from core.proxy_manager import get_proxy_url
+            with httpx.Client(timeout=5.0, proxy=get_proxy_url()) as client:
+                quota = self._query_token_plan_quota(
+                    client, resolved_pid, api_url, api_key)
+                if quota:
+                    self._remember_provider_plan(resolved_pid, "token_plan", quota=quota)
+                    return
+                req = balance_request(resolved_pid, api_url)
+                if req:
+                    balance = self._query_balance(client, resolved_pid, req, api_key)
+                    if balance is not None:
+                        self._remember_provider_plan(resolved_pid, "pay_as_you_go")
+        except Exception:
+            pass
+
+    def get_billing_summary(self, days: int = 30) -> dict:
+        """获取模型计费聚合数据（近 7/30 天或全部）。"""
+        try:
+            self._ensure_active_provider_plan()
+            data = self._billing_service.get_summary(days)
+            data["success"] = True
+            return data
+        except Exception as e:
+            log.error(f"get_billing_summary failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    def clear_billing_records(self) -> dict:
+        """清空本地模型计费记录。"""
+        try:
+            deleted = self._billing_service.clear()
+            return {"success": True, "deleted": deleted}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def import_history_estimates(self) -> dict:
+        """把旧翻译历史按字符估算 token 并回算费用导入计费记录。"""
+        try:
+            data = self._billing_service.import_history_estimates()
+            data["success"] = True
+            return data
+        except Exception as e:
+            log.error(f"import_history_estimates failed: {e}")
+            return {"success": False, "error": str(e)}
     
     def minimize_window(self) -> None:
         """最小化窗口（带收起动画）"""
@@ -1530,10 +2032,15 @@ class Api(BubbleWindowMixin, TrayWindowMixin, HoverWindowMixin):
         if minimize_to_tray and self._window:
             try:
                 import main as main_module
+                if not main_module._start_tray():
+                    log.warning("Tray unavailable; minimizing window instead of hiding")
+                    self._window.minimize()
+                    return
                 if not main_module._animate_main_window_hide(self._window):
                     self._window.hide()
                 main_module._window_visible = False
-            except Exception:
+            except Exception as e:
+                log.warning(f"close_window tray/hide error: {e}")
                 self._window.hide()
                 try:
                     import main as main_module

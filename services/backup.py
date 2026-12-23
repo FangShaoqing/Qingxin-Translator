@@ -79,6 +79,24 @@ class BackupService:
                     cfg["api_key_portable"] = encrypt_with_password(plain_key, password)
                 else:
                     cfg.pop("api_key_portable", None)
+                provider_configs = {}
+                for pid, public_entry in (cfg.get("provider_configs") or {}).items():
+                    entry = {
+                        "provider_id": pid,
+                        "api_url": public_entry.get("api_url", ""),
+                        "api_model": public_entry.get("api_model", ""),
+                        "models": list(public_entry.get("models") or []),
+                    }
+                    plain_provider_key = ""
+                    if hasattr(self.config, "get_provider_config"):
+                        plain_provider_key = (
+                            self.config.get_provider_config(pid) or {}).get("api_key", "")
+                    if plain_provider_key:
+                        from core.secret import encrypt_with_password
+                        entry["api_key_portable"] = encrypt_with_password(
+                            plain_provider_key, password)
+                    provider_configs[pid] = entry
+                cfg["provider_configs"] = provider_configs
                 config_bytes = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
             elif self.config_file.exists():
                 config_bytes = self.config_file.read_bytes()
@@ -110,22 +128,43 @@ class BackupService:
     def _prepare_validated(self, file_path: str, password: str = "", decrypt_key: bool = True) -> dict:
         validated = read_and_validate_backup(Path(file_path))
         cfg = validated.get("config")
-        password_protected = bool(cfg is not None and cfg.get("api_key_portable"))
+        provider_configs = cfg.get("provider_configs") if isinstance(cfg, dict) else None
+        provider_portable = bool(
+            isinstance(provider_configs, dict)
+            and any(isinstance(e, dict) and e.get("api_key_portable")
+                    for e in provider_configs.values()))
+        password_protected = bool(
+            cfg is not None and (cfg.get("api_key_portable") or provider_portable))
         validated["_password_protected"] = password_protected
         if password_protected:
             if not password:
                 raise BackupPasswordRequired("该备份使用密码加密，请输入备份密码")
             from core.secret import decrypt_with_password, encrypt
-            plain = decrypt_with_password(cfg.get("api_key_portable"), password)
-            if plain is None:
-                raise BackupValidationError("备份密码错误，无法解密 API Key")
-            cfg.pop("api_key_portable", None)
-            cfg["api_key"] = ""
-            enc = encrypt(plain)
-            if enc:
-                cfg["api_key_enc"] = enc
-            else:
-                cfg["api_key"] = plain
+            if cfg.get("api_key_portable"):
+                plain = decrypt_with_password(cfg.get("api_key_portable"), password)
+                if plain is None:
+                    raise BackupValidationError("备份密码错误，无法解密 API Key")
+                cfg.pop("api_key_portable", None)
+                cfg["api_key"] = ""
+                enc = encrypt(plain)
+                if enc:
+                    cfg["api_key_enc"] = enc
+                else:
+                    cfg["api_key"] = plain
+            if isinstance(provider_configs, dict):
+                for pid, entry in provider_configs.items():
+                    if not isinstance(entry, dict) or not entry.get("api_key_portable"):
+                        continue
+                    plain = decrypt_with_password(entry.get("api_key_portable"), password)
+                    if plain is None:
+                        raise BackupValidationError("备份密码错误，无法解密 API Key")
+                    entry.pop("api_key_portable", None)
+                    entry["api_key"] = ""
+                    enc = encrypt(plain)
+                    if enc:
+                        entry["api_key_enc"] = enc
+                    else:
+                        entry["api_key"] = plain
             validated["config"] = cfg
         return validated
 
@@ -172,6 +211,12 @@ class BackupService:
 
                 current_has_key = bool(self.config.get("api_key", ""))
                 incoming_has_key = bool(cfg.get("api_key") or cfg.get("api_key_enc"))
+                if isinstance(cfg.get("provider_configs"), dict):
+                    incoming_has_key = incoming_has_key or any(
+                        isinstance(entry, dict) and (
+                            entry.get("api_key") or entry.get("api_key_enc")
+                            or entry.get("api_key_portable"))
+                        for entry in cfg["provider_configs"].values())
                 if current_has_key != incoming_has_key:
                     changes.append({
                         "field": "api_key",

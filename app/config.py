@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.constants import (
-    CONFIG_FILE, FONT_STACK, LANGUAGES,
+    CONFIG_FILE, FONT_STACK, LANGUAGES, PROVIDER_IDS,
 )
 from app.validation import is_allowed_api_url, validate_api_url
 
@@ -28,6 +28,11 @@ DEFAULT_CONFIG = {
     "api_url": "https://api.deepseek.com/v1",
     "api_key": "",
     "api_model": "deepseek-flash",
+    "provider_id": "deepseek",
+    "provider_configs": {},      # 各供应商独立配置：{provider_id: {api_url, api_model, models, api_key_enc}}
+    "provider_plan_types": {},   # 各供应商识别结果：{provider_id: "token_plan" | "pay_as_you_go"}
+    "provider_plan_info": {},    # Token Plan 档位信息：{provider_id: {plan_name, plan_tier, price_cny, total_credits}}
+    "provider_plan_price_overrides": {},  # 自定义可选套餐档位价格：{provider_id: [price_cny, ...]}
 
     # 语言设置
     "source_lang": "auto",
@@ -98,6 +103,7 @@ _SETTINGS_ENUM_FIELDS = {
     "translate_mode": {"literal", "paraphrase", "polish"},
     "theme": {"system", "light", "dark"},
     "selection_display_mode": {"bubble", "window"},
+    "provider_id": set(PROVIDER_IDS),
     "source_lang": set(LANGUAGES.keys()),
     "target_lang": set(LANGUAGES.keys()),
 }
@@ -112,6 +118,82 @@ _SETTINGS_STR_FIELDS = {
 }
 _MAX_TERMINOLOGY_ITEMS = 200
 _MAX_TERM_LENGTH = 100
+_MAX_PROVIDER_MODELS = 200
+_MAX_MODEL_ID_LENGTH = 200
+
+
+def _validate_provider_models(value) -> tuple[list, str]:
+    if not isinstance(value, list):
+        return [], "models 必须为列表"
+    if len(value) > _MAX_PROVIDER_MODELS:
+        return [], f"模型列表最多 {_MAX_PROVIDER_MODELS} 个"
+    models = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, str):
+            return [], "模型 ID 必须为字符串"
+        model_id = item.strip()
+        if not model_id:
+            continue
+        if len(model_id) > _MAX_MODEL_ID_LENGTH:
+            return [], f"单个模型 ID 不能超过 {_MAX_MODEL_ID_LENGTH} 字符"
+        if model_id not in seen:
+            seen.add(model_id)
+            models.append(model_id)
+    return models, ""
+
+
+def validate_provider_config_updates(settings: dict) -> tuple:
+    """校验单个供应商配置更新，返回 (valid_updates, errors)。
+
+    允许字段：api_url / api_key / api_model / models / clear_api_key。
+    空 api_url / api_key 不覆盖已有值（前端回填可能为空）。
+    """
+    valid = {}
+    errors = {}
+    if not isinstance(settings, dict):
+        return {}, {"_": "设置格式无效"}
+    for key, value in settings.items():
+        if key == "clear_api_key":
+            if type(value) is not bool:
+                errors[key] = "clear_api_key 必须为布尔值"
+            else:
+                valid[key] = value
+        elif key in ("api_url", "api_key", "api_model"):
+            limit = {"api_url": 2048, "api_key": 4096, "api_model": 200}[key]
+            if not isinstance(value, str):
+                errors[key] = f"{key} 必须为字符串"
+                continue
+            if len(value) > limit:
+                errors[key] = f"{key} 过长"
+                continue
+            if key == "api_model":
+                if not value.strip():
+                    errors[key] = "未选择模型，请先选择一个模型"
+                else:
+                    valid[key] = value.strip()
+            elif key == "api_url":
+                if value == "":
+                    continue
+                stripped = value.strip()
+                url_error = validate_api_url(stripped)
+                if url_error:
+                    errors[key] = url_error
+                else:
+                    valid[key] = stripped
+            else:
+                if value == "":
+                    continue
+                valid[key] = value
+        elif key == "models":
+            models, err = _validate_provider_models(value)
+            if err:
+                errors[key] = err
+            else:
+                valid[key] = models
+        else:
+            errors[key] = f"未知供应商配置字段：{key}"
+    return valid, errors
 
 
 def _validate_terminology(value) -> tuple[list, str]:
@@ -282,28 +364,152 @@ class ConfigStore:
                 self.config_warnings.append(
                     "当前 API URL 使用明文 http 或格式无效，请改为 https://（仅本机允许 http://）")
 
+            self._migrate_provider_configs()
+
             # 兼容迁移：旧版明文 api_key → 加密存储
             self._migrate_api_key()
 
-    def _migrate_api_key(self):
-        """旧版明文 api_key 自动迁移为加密存储（api_key_enc）"""
-        try:
-            plain = self.data.get("api_key", "")
-            if self.data.get("api_key_enc"):
-                if plain:
-                    self.data["api_key"] = ""
-                return
-            if plain:
+    @staticmethod
+    def _normalize_provider_entry(provider_id: str, entry: dict) -> dict:
+        out = {
+            "provider_id": provider_id,
+            "api_url": str(entry.get("api_url", "") or ""),
+            "api_model": str(entry.get("api_model", "") or ""),
+            "models": [],
+        }
+        models = entry.get("models")
+        if isinstance(models, list):
+            seen = set()
+            for item in models:
+                if not isinstance(item, str):
+                    continue
+                model_id = item.strip()
+                if not model_id or len(model_id) > _MAX_MODEL_ID_LENGTH or model_id in seen:
+                    continue
+                seen.add(model_id)
+                out["models"].append(model_id)
+                if len(out["models"]) >= _MAX_PROVIDER_MODELS:
+                    break
+        if isinstance(entry.get("api_key"), str) and entry.get("api_key"):
+            out["api_key"] = entry["api_key"]
+        elif isinstance(entry.get("api_key_enc"), str) and entry.get("api_key_enc"):
+            out["api_key_enc"] = entry["api_key_enc"]
+        return out
+
+    @staticmethod
+    def _entry_plain_key(entry) -> str:
+        if not isinstance(entry, dict):
+            return ""
+        plain = entry.get("api_key")
+        if isinstance(plain, str) and plain:
+            return plain
+        enc = entry.get("api_key_enc")
+        if isinstance(enc, str) and enc:
+            try:
+                from core.secret import decrypt
+                return decrypt(enc) or ""
+            except Exception:
+                return ""
+        return ""
+
+    def _ensure_provider_configs(self) -> dict:
+        configs = self.data.get("provider_configs")
+        if not isinstance(configs, dict):
+            configs = {}
+            self.data["provider_configs"] = configs
+        return configs
+
+    def _migrate_provider_configs(self) -> None:
+        raw = self.data.get("provider_configs")
+        configs = {}
+        if isinstance(raw, dict):
+            for pid, entry in raw.items():
+                if pid in PROVIDER_IDS and isinstance(entry, dict):
+                    configs[pid] = self._normalize_provider_entry(pid, entry)
+        active = self.data.get("provider_id")
+        if active not in PROVIDER_IDS:
+            active = "deepseek"
+            self.data["provider_id"] = active
+        if active not in configs:
+            entry = {
+                "provider_id": active,
+                "api_url": str(self.data.get("api_url", "") or ""),
+                "api_model": str(self.data.get("api_model", "") or ""),
+                "models": [],
+            }
+            if self.data.get("api_key"):
+                entry["api_key"] = str(self.data.get("api_key") or "")
+            elif self.data.get("api_key_enc"):
+                entry["api_key_enc"] = str(self.data.get("api_key_enc") or "")
+            configs[active] = entry
+        else:
+            entry = configs[active]
+            if not entry.get("api_key") and not entry.get("api_key_enc"):
+                if self.data.get("api_key"):
+                    entry["api_key"] = str(self.data.get("api_key"))
+                elif self.data.get("api_key_enc"):
+                    entry["api_key_enc"] = str(self.data.get("api_key_enc"))
+            if not entry.get("api_url") and self.data.get("api_url"):
+                entry["api_url"] = str(self.data.get("api_url"))
+            if not entry.get("api_model") and self.data.get("api_model"):
+                entry["api_model"] = str(self.data.get("api_model"))
+        self.data["provider_configs"] = configs
+        self._sync_active_from_provider()
+
+    def _sync_active_from_provider(self) -> None:
+        configs = self.data.get("provider_configs")
+        if not isinstance(configs, dict):
+            return
+        entry = configs.get(self.data.get("provider_id"))
+        if not isinstance(entry, dict):
+            return
+        self.data["api_url"] = str(entry.get("api_url", "") or "")
+        self.data["api_model"] = str(entry.get("api_model", "") or "")
+        if entry.get("api_key"):
+            self.data["api_key"] = entry["api_key"]
+            self.data["api_key_enc"] = ""
+        elif entry.get("api_key_enc"):
+            self.data["api_key"] = ""
+            self.data["api_key_enc"] = entry["api_key_enc"]
+        else:
+            self.data["api_key"] = ""
+            self.data["api_key_enc"] = ""
+
+    def _encrypt_provider_keys(self) -> None:
+        configs = self.data.get("provider_configs")
+        if not isinstance(configs, dict):
+            return
+        for entry in configs.values():
+            if not isinstance(entry, dict):
+                continue
+            plain = entry.get("api_key", "")
+            if not plain:
+                continue
+            try:
                 from core.secret import encrypt
                 enc = encrypt(plain)
-                if enc:
-                    self.data["api_key_enc"] = enc
-                    self.data["api_key"] = ""
-                    try:
-                        self.save()
-                        print("API key migrated to encrypted storage")
-                    except Exception:
-                        pass
+            except Exception:
+                enc = ""
+            if enc:
+                entry["api_key_enc"] = enc
+                entry.pop("api_key", None)
+
+    def _migrate_api_key(self):
+        """旧版明文 api_key 自动迁移为加密存储（含各供应商配置）"""
+        try:
+            plain = self.data.get("api_key", "")
+            if plain and self.data.get("api_key_enc"):
+                self.data["api_key"] = ""
+            configs = self.data.get("provider_configs")
+            has_plain = bool(plain) and not self.data.get("api_key_enc")
+            if isinstance(configs, dict):
+                for entry in configs.values():
+                    if isinstance(entry, dict) and entry.get("api_key"):
+                        has_plain = True
+                        break
+            if has_plain:
+                self.save()
+                print("API key migrated to encrypted storage")
         except Exception as e:
             print(f"Warning: API key migration failed: {e}")
 
@@ -312,6 +518,8 @@ class ConfigStore:
         with self._lock:
             tmp_path = None
             try:
+                self._encrypt_provider_keys()
+                self._sync_active_from_provider()
                 plain = self.data.get("api_key", "")
                 if plain:
                     from core.secret import encrypt
@@ -361,19 +569,193 @@ class ConfigStore:
     def set(self, key: str, value: Any) -> None:
         """设置配置值（api_key 保存时加密）"""
         with self._lock:
+            if key in ("api_url", "api_key", "api_model", "provider_id"):
+                self.update({key: value})
+                return
             self.data[key] = value
             self.save()
+
+    def _apply_legacy_provider_updates(self, updates: dict, old_active, old_legacy: dict) -> None:
+        configs = self._ensure_provider_configs()
+        active = self.data.get("provider_id")
+        if active not in PROVIDER_IDS:
+            active = "deepseek"
+            self.data["provider_id"] = active
+        legacy_fields = [k for k in ("api_url", "api_key", "api_model") if k in updates]
+        switching = "provider_id" in updates and updates.get("provider_id") != old_active
+        if switching and old_active in PROVIDER_IDS and old_active not in configs:
+            entry = {
+                "provider_id": old_active,
+                "api_url": str(old_legacy.get("api_url") or ""),
+                "api_model": str(old_legacy.get("api_model") or ""),
+                "models": [],
+            }
+            if old_legacy.get("api_key"):
+                entry["api_key"] = str(old_legacy.get("api_key"))
+            elif old_legacy.get("api_key_enc"):
+                entry["api_key_enc"] = str(old_legacy.get("api_key_enc"))
+            configs[old_active] = entry
+        if legacy_fields:
+            entry = configs.get(active)
+            if isinstance(entry, dict):
+                entry = self._normalize_provider_entry(active, entry)
+            else:
+                entry = {
+                    "provider_id": active,
+                    "api_url": str(self.data.get("api_url", "") or ""),
+                    "api_model": str(self.data.get("api_model", "") or ""),
+                    "models": [],
+                }
+            if "api_url" in updates:
+                entry["api_url"] = str(updates.get("api_url") or "")
+            if "api_model" in updates:
+                entry["api_model"] = str(updates.get("api_model") or "")
+            if "api_key" in updates:
+                key = str(updates.get("api_key") or "")
+                if key:
+                    entry["api_key"] = key
+                    entry.pop("api_key_enc", None)
+                else:
+                    entry.pop("api_key", None)
+                    entry.pop("api_key_enc", None)
+            configs[active] = entry
+        elif switching:
+            entry = configs.get(active)
+            if not isinstance(entry, dict):
+                default_url = ""
+                default_model = ""
+                default_models = []
+                try:
+                    from core.provider_catalog import PROVIDERS
+                    meta = PROVIDERS.get(active) or {}
+                    default_url = str(meta.get("base_url", "") or "")
+                    default_models = list((meta.get("models") or {}).keys())
+                    default_model = default_models[0] if default_models else ""
+                except Exception:
+                    pass
+                configs[active] = {
+                    "provider_id": active,
+                    "api_url": default_url,
+                    "api_model": default_model,
+                    "models": default_models,
+                }
+        self.data["provider_configs"] = configs
+        if switching or legacy_fields:
+            self._sync_active_from_provider()
 
     def update(self, updates: dict) -> None:
         """批量更新配置（一次写入磁盘）"""
         with self._lock:
+            old_active = self.data.get("provider_id")
+            old_legacy = {k: self.data.get(k) for k in (
+                "api_url", "api_key", "api_key_enc", "api_model")}
             self.data.update(updates)
+            self._apply_legacy_provider_updates(updates, old_active, old_legacy)
             self.save()
+
+    def get_provider_config(self, provider_id: str) -> dict:
+        """返回单个供应商的完整配置（含解密后的 api_key，仅后端内部使用）。"""
+        pid = str(provider_id or "").strip().lower()
+        with self._lock:
+            configs = self.data.get("provider_configs")
+            entry = configs.get(pid) if isinstance(configs, dict) else None
+            plain = self._entry_plain_key(entry)
+            if not isinstance(entry, dict):
+                return {
+                    "provider_id": pid, "api_url": "", "api_model": "", "models": [],
+                    "api_key": "", "has_api_key": False, "api_key_masked": "",
+                }
+            return {
+                "provider_id": pid,
+                "api_url": str(entry.get("api_url", "") or ""),
+                "api_model": str(entry.get("api_model", "") or ""),
+                "models": list(entry.get("models") or []),
+                "api_key": plain,
+                "has_api_key": bool(plain),
+                "api_key_masked": mask_secret(plain),
+            }
+
+    def _public_provider_configs(self) -> dict:
+        raw = self.data.get("provider_configs")
+        result = {}
+        if not isinstance(raw, dict):
+            return result
+        for pid, entry in raw.items():
+            if pid not in PROVIDER_IDS or not isinstance(entry, dict):
+                continue
+            plain = self._entry_plain_key(entry)
+            result[pid] = {
+                "provider_id": pid,
+                "api_url": str(entry.get("api_url", "") or ""),
+                "api_model": str(entry.get("api_model", "") or ""),
+                "models": list(entry.get("models") or []),
+                "has_api_key": bool(plain),
+                "api_key_masked": mask_secret(plain),
+            }
+        return result
+
+    def set_provider_config(self, provider_id: str, updates: dict) -> None:
+        """更新单个供应商配置并保存（不会影响其它供应商）。"""
+        pid = str(provider_id or "").strip().lower()
+        if pid not in PROVIDER_IDS:
+            raise ValueError("不支持的模型供应商")
+        with self._lock:
+            configs = self._ensure_provider_configs()
+            existing = configs.get(pid)
+            if isinstance(existing, dict):
+                entry = self._normalize_provider_entry(pid, existing)
+            else:
+                entry = {"provider_id": pid, "api_url": "", "api_model": "", "models": []}
+            if "api_url" in updates:
+                entry["api_url"] = str(updates["api_url"])
+            if "api_model" in updates:
+                entry["api_model"] = str(updates["api_model"])
+            if updates.get("clear_api_key") is True:
+                entry.pop("api_key", None)
+                entry.pop("api_key_enc", None)
+            elif updates.get("api_key"):
+                entry["api_key"] = str(updates["api_key"])
+                entry.pop("api_key_enc", None)
+            if "models" in updates:
+                entry["models"] = list(updates["models"])
+            entry["provider_id"] = pid
+            configs[pid] = entry
+            self.data["provider_configs"] = configs
+            active = self.data.get("provider_id")
+            if pid == active:
+                self._sync_active_from_provider()
+            elif updates.get("api_key") and entry.get("api_model"):
+                active_entry = configs.get(active)
+                if not self._entry_plain_key(active_entry):
+                    self.data["provider_id"] = pid
+                    self._sync_active_from_provider()
+            self.save()
+
+    def select_model(self, provider_id: str, model: str) -> bool:
+        """把指定供应商的模型设为当前翻译模型（同步主配置字段）。"""
+        pid = str(provider_id or "").strip().lower()
+        model = str(model or "").strip()
+        if pid not in PROVIDER_IDS or not model:
+            return False
+        with self._lock:
+            configs = self._ensure_provider_configs()
+            entry = configs.get(pid)
+            if not isinstance(entry, dict):
+                return False
+            entry = self._normalize_provider_entry(pid, entry)
+            entry["api_model"] = model
+            configs[pid] = entry
+            self.data["provider_configs"] = configs
+            self.data["provider_id"] = pid
+            self._sync_active_from_provider()
+            self.save()
+            return True
 
     def reset(self) -> None:
         """重置为默认配置"""
         with self._lock:
             self.data = DEFAULT_CONFIG.copy()
+            self._migrate_provider_configs()
             self.save()
 
     def add_listener(self, callback) -> None:
@@ -402,6 +784,7 @@ class ConfigStore:
         """返回给前端的公开配置：不含明文 Key 与 api_key_enc，只给掩码/是否已配置。"""
         with self._lock:
             d = self.data.copy()
+            d["provider_configs"] = self._public_provider_configs()
         plain = self.get("api_key", "")
         d.pop("api_key_enc", None)
         d["api_key"] = ""

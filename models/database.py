@@ -38,9 +38,10 @@ def init_db(db_path: Path = None) -> None:
     # 导入模型以确保表被创建
     from models.history import History
     from models.favorite import Favorite, FavoriteGroup
-    
+    from models.billing import UsageRecord
+
     # 创建表
-    db.create_tables([History, Favorite, FavoriteGroup], safe=True)
+    db.create_tables([History, Favorite, FavoriteGroup, UsageRecord], safe=True)
     _ensure_indexes(db)
 
     print(f"Database initialized: {db_path}")
@@ -50,6 +51,8 @@ _INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at)",
     "CREATE INDEX IF NOT EXISTS idx_history_source_text ON history(source_text)",
     "CREATE INDEX IF NOT EXISTS idx_favorite_source_text ON favorite(source_text)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_record_created_at ON usage_record(created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_usage_record_model ON usage_record(model)",
 )
 
 
