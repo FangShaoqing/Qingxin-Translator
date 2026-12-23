@@ -1367,13 +1367,14 @@ namespace QingxinSetup
                 g.DrawPath(pen, p);
             DrawButton(g, browseRect, "浏览…", false, false, hoverId == "browse", true);
             DrawCheckboxRow(g, rowDesktop, chkDesktop, hoverId == "chkDesktop", "创建桌面快捷方式");
-            DrawCheckboxRow(g, rowStartup, chkStartup, hoverId == "chkStartup", "开机后自动启动");
+            if (!existingInstall)
+                DrawCheckboxRow(g, rowStartup, chkStartup, hoverId == "chkStartup", "开机后自动启动");
 
             RectangleF info = new RectangleF(32f, 218f, 536f, 48f);
             FillRound(g, T.Surface, info, 10f);
             StrokeRound(g, T.BorderSubtle, info, 10f, 1f);
             string infoText = existingInstall
-                ? "检测到已安装的青欣翻译，将在原位置覆盖升级并保留配置与历史记录。"
+                ? "检测到已安装的青欣翻译，将在原位置覆盖升级，并保留现有配置、历史记录和开机自启动设置。"
                 : "安装完成后可在设置中填写 API Key，即可开始翻译。";
             DrawText(g, infoText, fSmall, T.TextSecondary,
                 new RectangleF(info.X + 14f, info.Y, info.Width - 28f, info.Height),
@@ -1438,7 +1439,7 @@ namespace QingxinSetup
             {
                 if (browseRect.Contains(p)) return "browse";
                 if (rowDesktop.Contains(p)) return "chkDesktop";
-                if (rowStartup.Contains(p)) return "chkStartup";
+                if (!existingInstall && rowStartup.Contains(p)) return "chkStartup";
                 if (cancelRect.Contains(p)) return "cancel";
                 if (primaryRect.Contains(p)) return "primary";
             }
@@ -1464,7 +1465,7 @@ namespace QingxinSetup
                     return;
                 }
                 if (rowDesktop.Contains(p)) { chkDesktop = !chkDesktop; Invalidate(); return; }
-                if (rowStartup.Contains(p)) { chkStartup = !chkStartup; Invalidate(); return; }
+                if (!existingInstall && rowStartup.Contains(p)) { chkStartup = !chkStartup; Invalidate(); return; }
                 if (cancelRect.Contains(p)) { Close(); return; }
                 if (primaryRect.Contains(p)) { StartInstall(); return; }
             }
@@ -1543,7 +1544,7 @@ namespace QingxinSetup
 
             string tasks = "";
             if (chkDesktop) tasks = "desktopicon";
-            if (chkStartup) tasks += (tasks.Length > 0 ? "," : "") + "startupicon";
+            if (!existingInstall && chkStartup) tasks += (tasks.Length > 0 ? "," : "") + "startupicon";
 
             state = UiState.Installing;
             busy = true;
