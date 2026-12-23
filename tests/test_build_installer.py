@@ -42,3 +42,14 @@ def test_build_info_generation_contains_version_and_guid(tmp_path, monkeypatch):
     assert 'Version = "0.3.17"' in text
     assert 'AppGuid = "11111111-2222-3333-4444-555555555555"' in text
     assert 'AssemblyVersion("0.3.17.0")' in text
+
+
+def test_upgrade_install_hides_startup_checkbox_and_preserves_task():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    cs = (root / "installer_ui" / "InstallerUi.cs").read_text(encoding="utf-8")
+    assert "if (!existingInstall)\n                DrawCheckboxRow(g, rowStartup" in cs
+    assert 'if (!existingInstall && rowStartup.Contains(p)) return "chkStartup";' in cs
+    assert 'if (!existingInstall && rowStartup.Contains(p)) { chkStartup = !chkStartup; Invalidate(); return; }' in cs
+    assert 'if (!existingInstall && chkStartup) tasks += (tasks.Length > 0 ? "," : "") + "startupicon";' in cs
+    assert "保留现有配置、历史记录和开机自启动设置" in cs

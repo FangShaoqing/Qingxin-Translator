@@ -64,7 +64,7 @@ def test_item_entrance_and_select_animations_defined():
     assert "scale(0.98)" in components
     assert ".history-item" in main_css
     assert "animation: qxItemIn" in main_css
-    assert ".page.active .settings-card" in main_css
+    assert ".page.active .settings-tab-panel.active .settings-card" in main_css
     assert "animationDelay" in _read(SCRIPTS / "history.js")
 
 

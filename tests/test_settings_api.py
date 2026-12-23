@@ -1,6 +1,10 @@
 """Tests for T2: field-level settings validation (used by Api.save_settings)."""
 
-from app.config import validate_settings_updates
+import sys
+import types
+from unittest.mock import Mock
+
+from app.config import ConfigStore, validate_settings_updates
 
 
 class TestFieldLevelValidation:
@@ -77,3 +81,58 @@ class TestFieldLevelValidation:
         valid, errors = validate_settings_updates({"theme": "sepia"})
         assert valid == {}
         assert "theme" in errors
+
+
+class TestMinimizeToTrayTraySync:
+    def _make_api(self, tmp_path):
+        from api import Api
+        from services.settings import SettingsService
+        cfg_path = tmp_path / "config.json"
+        cfg_path.write_text("{}", encoding="utf-8")
+        store = ConfigStore(cfg_path)
+        obj = Api.__new__(Api)
+        obj._config = store
+        obj._settings_service = SettingsService(config_store=store)
+        return obj, store
+
+    def test_save_settings_syncs_tray_lifecycle(self, tmp_path, monkeypatch):
+        calls = []
+        fake_main = types.ModuleType("main")
+        fake_main._sync_tray_for_setting = lambda enabled: calls.append(enabled)
+        monkeypatch.setitem(sys.modules, "main", fake_main)
+        obj, store = self._make_api(tmp_path)
+        res = obj.save_settings({"minimize_to_tray": False})
+        assert res["success"] is True
+        assert store.get("minimize_to_tray") is False
+        res = obj.save_settings({"minimize_to_tray": True})
+        assert res["success"] is True
+        assert store.get("minimize_to_tray") is True
+        assert calls == [False, True]
+
+    def test_close_window_starts_tray_before_hiding(self, tmp_path, monkeypatch):
+        fake_main = types.ModuleType("main")
+        fake_main._start_tray = Mock(return_value=True)
+        fake_main._animate_main_window_hide = Mock(return_value=True)
+        monkeypatch.setitem(sys.modules, "main", fake_main)
+        obj, _store = self._make_api(tmp_path)
+        win = Mock()
+        obj._window = win
+        obj.close_window()
+        fake_main._start_tray.assert_called_once()
+        fake_main._animate_main_window_hide.assert_called_once_with(win)
+        assert fake_main._window_visible is False
+        win.destroy.assert_not_called()
+
+    def test_close_window_minimizes_when_tray_unavailable(self, tmp_path, monkeypatch):
+        fake_main = types.ModuleType("main")
+        fake_main._start_tray = Mock(return_value=False)
+        fake_main._animate_main_window_hide = Mock(return_value=True)
+        monkeypatch.setitem(sys.modules, "main", fake_main)
+        obj, _store = self._make_api(tmp_path)
+        win = Mock()
+        obj._window = win
+        obj.close_window()
+        win.minimize.assert_called_once()
+        win.hide.assert_not_called()
+        win.destroy.assert_not_called()
+        fake_main._animate_main_window_hide.assert_not_called()
